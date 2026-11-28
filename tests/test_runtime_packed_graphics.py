@@ -126,3 +126,20 @@ def test_runtime_raw_deflate_needs_complete_stream_and_matching_pixels():
     assert runtime_packed_graphics.unpack_deflate(stream[:-1]) is None
     ram[0x880] ^= 1
     assert not runtime_packed_graphics.regions(image,[ram])
+
+
+def test_runtime_edl_texture_requires_complete_captured_pixels():
+    from decompassets import n64
+
+    _, ram = fixture()
+    pixels = bytes(ram[0x800:0x900])
+    stream = b'EDL\x80' + struct.pack('>II', len(pixels)+12, len(pixels)) + pixels
+    image = bytes(0x100) + stream
+    assets = runtime_packed_graphics.regions(image, [ram])
+    asset = next(a for a in assets if a.get('layout') == runtime_packed_graphics.EDL_TEXTURES)
+    assert asset['size'] == len(stream)
+    assert n64.preview(image, asset, {})['mime'] == 'image/png'
+    ram[0x880] ^= 1
+    assert not any(a.get('layout') == runtime_packed_graphics.EDL_TEXTURES
+                   for a in runtime_packed_graphics.regions(image, [ram]))
+    assert runtime_packed_graphics.unpack_edl(stream[:-1]) is None
