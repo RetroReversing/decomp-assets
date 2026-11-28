@@ -117,6 +117,7 @@ def archives(image, check):
 
 TEXTURE = 'bolt-texture'
 TIM = 'bolt-tim'
+RGBA = 'bolt-rgba'
 MEMBER = 'bolt-member'
 
 
@@ -170,6 +171,17 @@ def texture_settings(member):
     return None
 
 
+def rgba_image(data, kind):
+    """Read a complete row-major 16-bit image with its dimensions."""
+    if kind != 18 or len(data) < 16:
+        return None
+    mode, depth, x, y, width, height, reserved_a, reserved_b = struct.unpack_from('>8H',data)
+    if (mode not in (0,4,7) or depth != 15 or any((x,y,reserved_a,reserved_b))
+            or not 0 < width <= 1024 or not 0 < height <= 1024 or len(data) != 16+2*width*height):
+        return None
+    return width,height
+
+
 def regions(image, *, check=lambda: None, progress=lambda _: None):
     results = []
     for base, entries in archives(image,check):
@@ -183,7 +195,15 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
             data, used = decoded
             raw = dict(offset=member.offset,size=used,expanded_size=member.expanded,
                        archive_path=f'BOLT {base:08X}/Member {index+1}',member_storage='stored' if member.stored else 'BOLT LZSS')
-            if images := tim_sequence(data):
+            if dimensions := rgba_image(data,member.kind):
+                width,height = dimensions
+                results.append(dict(**raw,kind='image',layout=RGBA,member_type=member.kind,
+                                    label=f'BOLT RGBA image {index+1}',confidence='validated',
+                                    width=width,height=height,frames=1,palettes=0,
+                                    reason='The bounded image record gives exact dimensions and 16-bit pixels.',
+                                    preview_settings=dict(format='auto',source='rom',offset=member.offset,
+                                                          width=width,height=height)))
+            elif images := tim_sequence(data):
                 textures = [dict(frames=1,palettes=tim[3],preview_settings=dict(format='auto',
                             width=tim[1],height=tim[2])) for tim in images]
                 results.append(dict(**raw,kind='image',layout=TIM,label=f'BOLT TIM bank {index+1}',
@@ -238,6 +258,13 @@ def preview(image,asset,selection):
         lo,hi,_,_ = parts[index]
         result = display_meshes.preview(data,dict(offset=lo,size=hi-lo,address_maps=[(None,0)],
                                                    label=asset['label'],preview_settings={}),{})
+    elif asset['layout'] == RGBA:
+        dimensions = rgba_image(data,asset['member_type'])
+        if not dimensions:
+            raise formats.AssetError('The BOLT image changed. Scan the ROM again.')
+        width,height = dimensions
+        result = formats.preview(data,dict(format='rgba5551-be',offset=16,width=width,height=height))
+        result['details']['note'] = asset['reason']
     elif asset['layout'] == TIM:
         images = tim_sequence(data)
         index = formats.integer(selection.get('texture',0),'Texture',0,len(images)-1) if images else 0
