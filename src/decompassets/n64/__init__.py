@@ -236,6 +236,7 @@ def regions(image, *, context=None, **kwargs):
         sized_archive_audio,
         sized_lz_catalog,
         sn64,
+        sn64_compressed,
         sprite_constructor,
         sprite_sheets,
         stage_banks,
@@ -404,6 +405,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(yay0_scenes.regions(image,**kwargs))
     known.extend(inline_tiles.regions(image,**kwargs))
     known.extend(sn64.regions(image,**kwargs))
+    known.extend(sn64_compressed.regions(image,**kwargs))
     known.extend(sdf2_audio.regions(image,**kwargs))
     known.extend(sdf2_music.regions(image,**kwargs))
     known.extend(packed_anim.regions(image,**kwargs))
@@ -681,6 +683,7 @@ def preview(data, asset, selection):
         siff_models,
         sized_lz_catalog,
         sn64,
+        sn64_compressed,
         sn64_music,
         sprite_constructor,
         sprite_sheets,
@@ -748,6 +751,7 @@ def preview(data, asset, selection):
     if asset.get('layout')==paged_lz_models.LAYOUT:return paged_lz_models.preview(data,asset,selection)
     if asset.get('layout')==paged_models.LAYOUT:return paged_models.preview(data,asset,selection)
     if asset.get('layout')==packed_anim.LAYOUT:return packed_anim.preview(data,asset,selection)
+    if asset.get('layout') == sn64_compressed.LAYOUT:return sn64_compressed.preview(data,asset,selection)
     if asset.get('layout')=='sn64-sequences':
         return sn64_music.preview(data,asset,selection) if asset.get('samples') else sn64.preview_directory(data,asset,selection)
     if asset.get('layout')==cartridge_scores.LAYOUT:return cartridge_scores.preview(data,asset,selection)
