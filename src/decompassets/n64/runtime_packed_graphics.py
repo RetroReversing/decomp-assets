@@ -13,6 +13,7 @@ MIO_TEXTURES = "runtime-mio0-textures"
 ERZ_TEXTURES = "runtime-erz-textures"
 RNC_TEXTURES = "runtime-rnc-textures"
 DEFLATE_TEXTURES = "runtime-deflate-textures"
+EDL_TEXTURES = "runtime-edl-textures"
 _MAX_EXPANDED = 128 * 1024 * 1024
 
 
@@ -61,6 +62,18 @@ def unpack_rnc(image):
         return None
 
 
+def unpack_edl(image):
+    """Decode a structurally bounded EDL block and retain its stored extent."""
+    from . import edl
+    info = edl.header(image, 0)
+    if not info:
+        return None
+    try:
+        return edl.unpack(image, 0), info[1]
+    except formats.AssetError:
+        return None
+
+
 def unpack_deflate(image):
     """Decode a bounded raw DEFLATE stream and require its end marker."""
     try:
@@ -96,6 +109,8 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                    for m in re.finditer(b'ERZ[\x01\x02]', image) if m.start() % 2 == 0]
     candidates += [(m.start(), min(len(image), m.start()+formats.MAX_BYTES), 'rnc')
                    for m in re.finditer(b'RNC[\x01\x02]', image) if m.start() % 2 == 0]
+    candidates += [(m.start(), min(len(image), m.start()+formats.MAX_BYTES), 'edl')
+                   for m in re.finditer(b'EDL[\x00-\x02\x80-\x82]', image) if m.start() % 4 == 0]
     # Raw streams have no signature. Only probe aligned boundaries after zero
     # padding; complete runtime pixel or vertex matches are required below.
     candidates += list(islice(_deflate_candidates(image,check),4096))
@@ -129,7 +144,8 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                   else block16_graphics.inflate(memoryview(image)[start:end], check) if codec == 'block16'
                   else unpack_erz(image[start:end]) if codec == 'erz'
                   else unpack_rnc(image[start:end]) if codec == 'rnc'
-                  else unpack_deflate(image[start:end]) if codec == 'deflate' else unpack_mio(image[start:end]))
+                  else unpack_deflate(image[start:end]) if codec == 'deflate'
+                  else unpack_edl(image[start:end]) if codec == 'edl' else unpack_mio(image[start:end]))
         if not parsed:
             continue
         data, used = parsed
@@ -200,6 +216,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                                       if codec == 'table-lz' else ring12_graphics.TEXTURES if codec == 'ring12'
                                       else block16_graphics.TEXTURES if codec == 'block16'
                                       else ERZ_TEXTURES if codec == 'erz' else RNC_TEXTURES if codec == 'rnc'
+                                      else EDL_TEXTURES if codec == 'edl'
                                       else DEFLATE_TEXTURES if codec == 'deflate'
                                       else MIO_TEXTURES), codec=codec,
                               label='Runtime-backed packed textures',
