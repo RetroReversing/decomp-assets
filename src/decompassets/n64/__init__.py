@@ -664,6 +664,7 @@ def preview(data, asset, selection):
         runtime_packed_graphics,
         runtime_textures,
         runtime_tiled_textures,
+        runtime_yay_graphics,
         runtime_zip_models,
         rzip_audio,
         rzip_catalog,
@@ -929,7 +930,7 @@ def preview(data, asset, selection):
     from . import runtime_rle_sprites
     if asset.get('layout') == runtime_rle_sprites.LAYOUT:return runtime_rle_sprites.preview(data,asset,selection)
     if asset.get('layout') == runtime_zip_models.LAYOUT:return runtime_zip_models.preview(data,asset,selection)
-    if asset.get('layout') in (table_lz_graphics.TEXTURES,ring12_graphics.TEXTURES,runtime_packed_graphics.MIO_TEXTURES,runtime_packed_graphics.ERZ_TEXTURES,runtime_packed_graphics.RNC_TEXTURES,runtime_packed_graphics.DEFLATE_TEXTURES,runtime_packed_graphics.EDL_TEXTURES,block16_graphics.TEXTURES):return table_lz_graphics.preview(data,asset,selection)
+    if asset.get('layout') in (table_lz_graphics.TEXTURES,ring12_graphics.TEXTURES,runtime_packed_graphics.MIO_TEXTURES,runtime_packed_graphics.ERZ_TEXTURES,runtime_packed_graphics.RNC_TEXTURES,runtime_packed_graphics.DEFLATE_TEXTURES,runtime_packed_graphics.EDL_TEXTURES,runtime_yay_graphics.LAYOUT,block16_graphics.TEXTURES):return table_lz_graphics.preview(data,asset,selection)
     if asset.get('layout') == indexed_deflate_models.LAYOUT:return indexed_deflate_models.preview(data,asset,selection)
     if asset.get('layout') == indexed_be_textures.LAYOUT:return indexed_be_textures.preview(data,asset,selection)
     if asset.get('layout') == indexed_deflate_models.TEXTURE:return indexed_deflate_models.preview_texture(data,asset,selection)
