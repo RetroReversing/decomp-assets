@@ -99,7 +99,9 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     # Raw streams have no signature. Only probe aligned boundaries after zero
     # padding; complete runtime pixel or vertex matches are required below.
     candidates += list(islice(_deflate_candidates(image,check),4096))
-    from . import runtime_deflate_models
+    from . import runtime_deflate_models, runtime_erz_models, runtime_zip_models
+    erz_batches = runtime_zip_models._batches(snapshots, check)
+    erz_total = 0
     model_observations = runtime_deflate_models.observations(snapshots, check)
     observations = []
     groups_by_snapshot = []
@@ -147,6 +149,17 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                                   triangles=sum(m['triangles'] for m in local_meshes),
                                   preview_settings=dict(source='rom', format='auto', offset=start),
                                   reason='A captured graphics task calls these lists; their relocated vertex loads match the decoded resource.'))
+        if codec == 'erz' and erz_batches and erz_total < runtime_erz_models.MAX_MESHES:
+            local_meshes = runtime_erz_models.meshes(data, erz_batches, check)[:runtime_erz_models.MAX_MESHES-erz_total]
+            if local_meshes:
+                erz_total += len(local_meshes)
+                found.append(dict(offset=start, size=used, kind='3d model', media='model',
+                                  layout=runtime_erz_models.LAYOUT, codec=codec,
+                                  label='Runtime-backed compressed models', confidence='validated',
+                                  meshes=local_meshes, vertices=sum(m['vertices'] for m in local_meshes),
+                                  triangles=sum(m['triangles'] for m in local_meshes),
+                                  preview_settings=dict(source='rom', format='auto', offset=start),
+                                  reason='Captured vertex loads match a checksum-verified resource; adjacent triangle commands resolve against those vertices.'))
         items = {}
         bases = {}
         for ram, command_start, command_end, pointer, shift, prefix in observations:
