@@ -11,7 +11,7 @@ _MAX_CANDIDATES = 8192
 _MAX_TOTAL = 64*1024*1024
 
 
-def decode(source):
+def decode(source, *, max_output=_MAX_OUTPUT):
     """Decode the seeded literal and overlapping-copy bitstream."""
     if len(source) < 8:
         return None
@@ -19,7 +19,7 @@ def decode(source):
     if not 1 <= distance_bits <= 12 or not 1 <= length_bits <= 12 or distance_bits+length_bits > 16:
         return None
     seed = (1 << distance_bits)+1
-    if not seed <= size <= _MAX_OUTPUT or len(source) < 8+seed:
+    if not seed <= size <= max_output or len(source) < 8+seed:
         return None
     output = bytearray(source[8:8+seed])
     bit = (8+seed)*8
