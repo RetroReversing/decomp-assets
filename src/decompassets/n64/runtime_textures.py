@@ -113,8 +113,9 @@ def regions(image, snapshots, *, check=lambda: None):
                     asset.update(palette=palette[2], palette_format=palette[3])
                     asset['reason'] += ' The captured TLUT colours also occur in the cartridge; their source offset may be ambiguous.'
             found[key] = asset
-    from . import runtime_tiled_textures
-    return list(found.values()) + runtime_tiled_textures.regions(image, snapshots, check=check)
+    from . import runtime_full_tiled, runtime_tiled_textures
+    return (list(found.values()) + runtime_tiled_textures.regions(image, snapshots, check=check)
+            + runtime_full_tiled.regions(image, snapshots, check=check))
 
 
 def preview(image, asset, selection):

@@ -4,6 +4,7 @@
 - constructed_resource_textures.py: indexed packed textures identified by loader and drawing code.
 - runtime_packed_tiles.py: captured CI4 tiles in bounded byte-coded resources.
 - runtime_lzo_block_ci4.py: captured CI4 textures in LZO resources after nibble and palette conversion.
+- runtime_full_tiled.py: complete non-indexed images identified by captured tiled loads.
 - rnc_textures.py: descriptor-table texture banks inside byte-sum RNC blocks.
 - rnc_segmented_resources.py: display lists, textures and vertices in checked consecutive RNC blocks.
 - rnc_inline_meshes.py: local display-list meshes in checked RNC blocks with inline vertices.
@@ -669,6 +670,7 @@ def preview(data, asset, selection):
         romdisk_speech,
         runtime_deflate_ci8,
         runtime_direct_models,
+        runtime_full_tiled,
         runtime_lzo_block_ci4,
         runtime_lzw_textures,
         runtime_packed_graphics,
@@ -773,6 +775,7 @@ def preview(data, asset, selection):
     if asset.get('layout')==paired_resource_textures.LAYOUT:return paired_resource_textures.preview(data,asset,selection)
     if asset.get('layout')==constructed_resource_textures.LAYOUT:return constructed_resource_textures.preview(data,asset,selection)
     if asset.get('layout')==runtime_textures.LAYOUT:return runtime_textures.preview(data,asset,selection)
+    if asset.get('layout')==runtime_full_tiled.LAYOUT:return runtime_full_tiled.preview(data,asset,selection)
     if asset.get('layout')==runtime_tiled_textures.LAYOUT:return runtime_tiled_textures.preview(data,asset,selection)
     if asset.get('layout')==runtime_lzo_block_ci4.LAYOUT:return runtime_lzo_block_ci4.preview(data,asset,selection)
     if asset.get('layout')==runtime_packed_tiles.LAYOUT:return runtime_packed_tiles.preview(data,asset,selection)
