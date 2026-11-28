@@ -25,17 +25,22 @@ def meshes(data, check=lambda: None):
 
 def regions(image, *, check=lambda: None, **kwargs):
     result=[]
-    for row in indexed_runtime_archive.members(image,check):
+    rows=indexed_runtime_archive.members(image,check) or indexed_runtime_archive.compressed_members(image,check)
+    expanded=0
+    for row in rows:
         check()
-        if not row['compressed'] or row['vram']>>24 not in (3,4,5,11):continue
+        if not row['compressed'] or 'vram' in row and row['vram']>>24 not in (3,4,5,11):continue
         try:data=indexed_runtime_archive.unpack(image,row)
         except formats.AssetError:continue
+        expanded+=len(data)
+        if expanded>128*1024*1024:break
         found=meshes(data,check)
         if not found:continue
         listed=[dict(label=f'Mesh {i+1}',**item) for i,item in enumerate(found)]
         result.append(dict(offset=row['start'],size=row['end']-row['start'],compressed=True,kind='3d model',media='model',
                            layout=LAYOUT,confidence='validated',label=f'Archive member {row["index"]} meshes',
-                           meshes=listed,nodes=len(listed),triangles=sum(x['triangles'] for x in listed),
+                           meshes=listed,nodes=len(listed),vertices=sum(x['vertices'] for x in listed),
+                           triangles=sum(x['triangles'] for x in listed),
                            reason='A bounded archive member contains closed display lists whose vertex and triangle references resolve.',
                            preview_settings=dict(format='auto',source='rom',offset=row['start'],mesh=0)))
     return result
