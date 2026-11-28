@@ -281,6 +281,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         runtime_direct_models,
         runtime_lzo_block_ci4,
         runtime_packed_tiles,
+        runtime_sprite_streams,
         runtime_yay_graphics,
         runtime_zip_models,
         runtime_zlib_models,
@@ -289,6 +290,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             + runtime_direct_models.regions(image, snapshots, check=check)
             + runtime_lzo_block_ci4.regions(image, snapshots, check=check, progress=progress)
             + runtime_packed_tiles.regions(image, snapshots, check=check, progress=progress)
+            + runtime_sprite_streams.regions(image, snapshots, check=check, progress=progress)
             + runtime_yay_graphics.regions(image, snapshots, check=check, progress=progress)
             + runtime_zip_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_zlib_models.regions(image, snapshots, check=check))

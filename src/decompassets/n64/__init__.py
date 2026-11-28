@@ -6,6 +6,7 @@
 - runtime_lsb_lz.py: captured CI4 tiles in bounded LSB-first LZ streams.
 - runtime_generated_lz_models.py: captured generated meshes backed by compressed position tables.
 - runtime_lzo_block_ci4.py: captured CI4 textures in LZO resources after nibble and palette conversion.
+- runtime_sprite_streams.py: captured indexed sprites in bounded backwards-copy banks.
 - runtime_full_tiled.py: complete non-indexed images identified by captured tiled loads.
 - rnc_textures.py: descriptor-table texture banks inside byte-sum RNC blocks.
 - rnc_segmented_resources.py: display lists, textures and vertices in checked consecutive RNC blocks.
@@ -683,6 +684,7 @@ def preview(data, asset, selection):
         runtime_lzw_textures,
         runtime_packed_graphics,
         runtime_packed_tiles,
+        runtime_sprite_streams,
         runtime_textures,
         runtime_tiled_textures,
         runtime_variable_lz,
@@ -788,6 +790,7 @@ def preview(data, asset, selection):
     if asset.get('layout')==runtime_full_tiled.LAYOUT:return runtime_full_tiled.preview(data,asset,selection)
     if asset.get('layout')==runtime_tiled_textures.LAYOUT:return runtime_tiled_textures.preview(data,asset,selection)
     if asset.get('layout')==runtime_lzo_block_ci4.LAYOUT:return runtime_lzo_block_ci4.preview(data,asset,selection)
+    if asset.get('layout')==runtime_sprite_streams.LAYOUT:return runtime_sprite_streams.preview(data,asset,selection)
     if asset.get('layout')==runtime_packed_tiles.LAYOUT:return runtime_packed_tiles.preview(data,asset,selection)
     if asset.get('layout')==iain_textures.LAYOUT:return iain_textures.preview(data,asset,selection)
     if asset.get('layout') == f3dex_tiles.LAYOUT:return f3dex_tiles.preview(data,asset,selection)
