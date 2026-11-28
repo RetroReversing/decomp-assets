@@ -104,3 +104,15 @@ def test_bolt_tim_sequence_previews_each_complete_image():
     with pytest.raises(AssetError):
         n64.preview(image, row, {'texture': 2})
     assert not bolt.tim_sequence(tim+other[:-1])
+
+
+def test_bolt_rgba_image_checks_header_and_exact_pixel_size():
+    pixels = b'\xf8\x01\x07\xc1\x00\x3f\xff\xff'
+    data = struct.pack('>8H', 7, 15, 0, 0, 2, 2, 0, 0)+pixels
+    image = archive([(18, data)])
+    row, = bolt.regions(image)
+    assert row['layout'] == bolt.RGBA and (row['width'],row['height']) == (2,2)
+    assert n64.preview(image,row,{})['details']['width'] == 2
+    assert bolt.rgba_image(data[:-1],18) is None
+    assert bolt.rgba_image(data,10) is None
+    assert bolt.rgba_image(struct.pack('>8H',7,16,0,0,2,2,0,0)+pixels,18) is None
