@@ -293,6 +293,8 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
 def preview_model(image, asset, selection):
     start = asset['offset']
     codec = asset.get('codec')
+    from . import runtime_yay_graphics
+
     packed = (table_lz_graphics.inflate(image[start:start+asset['size']]) if codec == 'table-lz'
               else ring12_graphics.inflate(image[start:start+asset['size']]) if codec == 'ring12'
               else block16_graphics.inflate(image[start:start+asset['size']]) if codec == 'block16'
@@ -300,6 +302,7 @@ def preview_model(image, asset, selection):
               else unpack_erz(image[start:start+asset['size']]) if codec == 'erz'
               else unpack_rnc(image[start:start+asset['size']]) if codec == 'rnc'
               else unpack_deflate(image[start:start+asset['size']]) if codec == 'deflate'
+              else runtime_yay_graphics.unpack(image[start:start+asset['size']]) if codec == 'yay0'
               else mwo_graphics.inflate(image[start:start+asset['size']]))
     index = formats.integer(selection.get('mesh', 0), 'Mesh', 0, len(asset['meshes'])-1)
     item = asset['meshes'][index]
@@ -311,5 +314,7 @@ def preview_model(image, asset, selection):
     settings = dict(source='rom', format='auto', offset=start, mesh=index)
     result = display_meshes.preview(combined, dict(offset=offset, size=len(combined)-offset,
         label=asset['label'], address_maps=[(128, -item['base'])], preview_settings=settings), {})
-    result['note'] = 'Local runtime mesh; scene placement, materials and animation are separate.'
+    result['note'] = ('Local mesh in a captured loaded resource; scene placement, materials and animation are separate.'
+                      if codec == 'yay0' else
+                      'Local runtime mesh; scene placement, materials and animation are separate.')
     return result
