@@ -57,7 +57,7 @@ def _samples(image, offset, check):
         return None
     records = offset+_HEAD.size+patches*patch_size+voices*voice_size
     tables = []
-    for padding in (0, 8):
+    for padding in (0, 4, 8):
         wave_records = records+padding
         loop = wave_records+count*row_size
         if loop+_LOOP.size > control_end:
