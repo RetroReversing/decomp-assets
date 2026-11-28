@@ -276,9 +276,16 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                               vertices=sum(m['vertices'] for m in meshes), triangles=sum(m['triangles'] for m in meshes),
                               preview_settings=dict(source='rom', format='auto', offset=start),
                               reason='Captured display lists and their vertex loads match this decoded resource.'))
-    from . import runtime_chunked_models, runtime_direct_models, runtime_zip_models, runtime_zlib_models
+    from . import (
+        runtime_chunked_models,
+        runtime_direct_models,
+        runtime_yay_graphics,
+        runtime_zip_models,
+        runtime_zlib_models,
+    )
     return (found + runtime_chunked_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_direct_models.regions(image, snapshots, check=check)
+            + runtime_yay_graphics.regions(image, snapshots, check=check, progress=progress)
             + runtime_zip_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_zlib_models.regions(image, snapshots, check=check))
 
