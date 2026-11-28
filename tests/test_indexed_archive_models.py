@@ -27,14 +27,16 @@ def test_archive_model_requires_closed_list_and_resolved_geometry(damage):
     if rows:assert (rows[0]['vertices'],rows[0]['triangles'])==(3,1)
 
 
-def test_offset_only_archive_models_preview(monkeypatch):
+@pytest.mark.parametrize('compressed', [True, False])
+def test_offset_only_archive_models_preview(monkeypatch, compressed):
     from decompassets.n64 import indexed_archive_models as module
     monkeypatch.setattr(module.indexed_runtime_archive, 'members', lambda *_: [])
     monkeypatch.setattr(module.indexed_runtime_archive, 'compressed_members',
-                        lambda *_: [dict(index=1, start=0, end=4, compressed=True)])
+                        lambda *_: [dict(index=1, start=0, end=4, compressed=compressed)])
     monkeypatch.setattr(module.indexed_runtime_archive, 'unpack', lambda *_: bytes(model()))
     result = module.regions(b'test')
     assert len(result) == 1
+    assert result[0]['compressed'] is compressed
     assert result[0]['vertices'] == 3
     assert result[0]['triangles'] == 1
     preview = module.preview(b'test', result[0], {})

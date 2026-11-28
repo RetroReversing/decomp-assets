@@ -29,7 +29,7 @@ def regions(image, *, check=lambda: None, **kwargs):
     expanded=0
     for row in rows:
         check()
-        if not row['compressed'] or 'vram' in row and row['vram']>>24 not in (3,4,5,11):continue
+        if 'vram' in row and row['vram']>>24 not in (3,4,5,11):continue
         try:data=indexed_runtime_archive.unpack(image,row)
         except formats.AssetError:continue
         expanded+=len(data)
@@ -37,7 +37,7 @@ def regions(image, *, check=lambda: None, **kwargs):
         found=meshes(data,check)
         if not found:continue
         listed=[dict(label=f'Mesh {i+1}',**item) for i,item in enumerate(found)]
-        result.append(dict(offset=row['start'],size=row['end']-row['start'],compressed=True,kind='3d model',media='model',
+        result.append(dict(offset=row['start'],size=row['end']-row['start'],compressed=row['compressed'],kind='3d model',media='model',
                            layout=LAYOUT,confidence='validated',label=f'Archive member {row["index"]} meshes',
                            meshes=listed,nodes=len(listed),vertices=sum(x['vertices'] for x in listed),
                            triangles=sum(x['triangles'] for x in listed),
@@ -47,7 +47,7 @@ def regions(image, *, check=lambda: None, **kwargs):
 
 
 def preview(image,asset,selection):
-    row=dict(start=asset['offset'],end=asset['offset']+asset['size'],compressed=True)
+    row=dict(start=asset['offset'],end=asset['offset']+asset['size'],compressed=asset.get('compressed',True))
     data=indexed_runtime_archive.unpack(image,row)
     found=meshes(data)
     if not found:raise formats.AssetError('The archive model changed. Rescan ROM Explorer.')

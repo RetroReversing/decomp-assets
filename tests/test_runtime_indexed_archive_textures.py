@@ -101,3 +101,21 @@ def test_offset_only_archive_requires_every_compressed_extent():
     assert len(archive.compressed_members(image)) == 16
     struct.pack_into('>I', image, start+3*8, 9)
     assert not archive.compressed_members(image)
+
+
+def test_offset_only_archive_may_include_stored_members():
+    from decompassets.n64 import indexed_runtime_archive as archive
+    image = bytearray(512)
+    image[4:20] = archive.MAGIC
+    start = 128
+    for i in range(18):
+        struct.pack_into('>I', image, 20+i*4, (0 if i == 8 else 0x80000000) | start+i*8)
+    for i in range(17):
+        if i != 8:
+            struct.pack_into('>I', image, start+i*8, 8)
+    rows = archive.compressed_members(image)
+    assert len(rows) == 17
+    assert not rows[8]['compressed']
+    assert archive.unpack(image, rows[8]) == bytes(8)
+    struct.pack_into('>I', image, 20+7*4, start+7*8)
+    assert not archive.compressed_members(image)
