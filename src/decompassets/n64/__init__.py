@@ -16,6 +16,7 @@
 - fla2.py: texture banks packed with FLA2, the LZ variant of a platformer about a magic glove.
 - ffs.py: I64 images in an FFS filesystem packed as one chunked RNC stream.
 - runtime_audio.py: sound-table evidence from relocated control graphs in RAM.
+- sbnk_audio.py: bounded predictive samples in rate-labelled SBNK sound banks.
 - runtime_ptr_audio.py: relocated libmus controls captured in RAM.
 - rare_models.py: model textures in a deflated asset table.
 - zlib_meshes.py: packed vertex batches and triangles in checked zlib members.
@@ -234,6 +235,7 @@ def regions(image, *, context=None, **kwargs):
         rzip_audio,
         rzip_catalog,
         rzip_models,
+        sbnk_audio,
         sdf2_audio,
         sdf2_music,
         segmented_model_resources,
@@ -415,6 +417,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(sn64.regions(image,**kwargs))
     known.extend(sn64_compressed.regions(image,**kwargs))
     known.extend(sdf2_audio.regions(image,**kwargs))
+    known.extend(sbnk_audio.regions(image,**kwargs))
     known.extend(sdf2_music.regions(image,**kwargs))
     known.extend(packed_anim.regions(image,**kwargs))
     known.extend(paged_models.regions(image,**kwargs))
@@ -688,6 +691,7 @@ def preview(data, asset, selection):
         rzip_audio,
         rzip_catalog,
         rzip_models,
+        sbnk_audio,
         scene_records,
         sdf2_audio,
         sdf2_music,
@@ -741,6 +745,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == rle_texture_tables.LAYOUT:return rle_texture_tables.preview(data,asset,selection)
     if asset.get('layout') == sdf2_music.LAYOUT:return sdf2_music.preview(data,asset,selection)
     if asset.get('layout') == sdf2_audio.LAYOUT:return sdf2_audio.preview(data,asset,selection)
+    if asset.get('layout') == sbnk_audio.LAYOUT:return sbnk_audio.preview(data,asset,selection)
     if asset.get('layout') == deflate_segment_models.LAYOUT:return deflate_segment_models.preview(data,asset,selection)
     if asset.get('layout') == deflate_sprites.LAYOUT:return deflate_sprites.preview(data,asset,selection)
     if asset.get('layout') == chunked_package_images.LAYOUT:return chunked_package_images.preview(data,asset,selection)
