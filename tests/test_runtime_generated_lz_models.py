@@ -7,9 +7,9 @@ from decompassets.n64 import runtime_generated_lz_models as models
 from decompassets.n64 import runtime_lsb_lz
 
 
-def literal_stream(raw):
-    # 10-bit window seeds 1025 literal bytes; following bytes are flag + literal.
-    seed = 1025
+def literal_stream(raw, distance_bits=10, length_bits=5):
+    # The window size determines the seeded literals before flag + literal bytes.
+    seed = (1 << distance_bits) + 1
     bits = []
     for value in raw[seed:]:
         bits.append(0)
@@ -17,15 +17,15 @@ def literal_stream(raw):
     packed = bytearray((len(bits) + 7) // 8)
     for i, bit in enumerate(bits):
         packed[i // 8] |= bit << (i % 8)
-    return struct.pack('>IHH', len(raw), 10, 5) + raw[:seed] + packed
+    return struct.pack('>IHH', len(raw), distance_bits, length_bits) + raw[:seed] + packed
 
 
-def scene():
+def scene(distance_bits=10, length_bits=5):
     positions = [(100, 200, 300), (130, 200, 300), (130, 230, 320), (100, 230, 310), (115, 215, 340)]
     verts = [struct.pack('>3hH2h4B', *p, 0, 0, 0, 255, 255, 255, 255) for p in positions]
     raw = bytearray(66000)
     raw[2000:2030] = b''.join(v[:6] for v in verts)
-    packed = literal_stream(raw)
+    packed = literal_stream(raw, distance_bits, length_bits)
     ram = bytearray(4096)
     ram[0x300:0x350] = b''.join(verts)
     # Root invokes one reusable list twice; its return address distinguishes visits.
@@ -38,8 +38,9 @@ def scene():
     return packed, bytes(ram), bytes(task)
 
 
-def test_large_stream_and_task_backed_generated_mesh():
-    image, ram, task = scene()
+@pytest.mark.parametrize(('distance_bits', 'length_bits'), [(10, 5), (9, 4)])
+def test_large_stream_and_task_backed_generated_mesh(distance_bits, length_bits):
+    image, ram, task = scene(distance_bits, length_bits)
     assert runtime_lsb_lz.decode(image) is None
     assert runtime_lsb_lz.decode(image, max_output=1024*1024)[0] == bytes(bytearray(2000) + bytearray().join(
         ram[0x300+i*16:0x306+i*16] for i in range(5)) + bytearray(66000-2030))
