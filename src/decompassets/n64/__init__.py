@@ -472,6 +472,8 @@ def regions(image, *, context=None, **kwargs):
     known.extend(iguana_models)
     known.extend(iguana_audio.regions(image,**kwargs))
     known.extend(iguana_skin_models.regions(image,**kwargs))
+    from . import stream_ima
+    known.extend(stream_ima.regions(image,**kwargs))
     known.extend(sized_archive_audio.regions(image,**kwargs))
     known.extend(rnc_control_audio.regions(image,**kwargs))
     known.extend(uso_models.regions(image,**kwargs))
@@ -932,6 +934,8 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_deflate_models.LAYOUT:return runtime_deflate_models.preview(data,asset,selection)
     from . import runtime_chunked_models
     if asset.get('layout') == runtime_chunked_models.LAYOUT:return runtime_chunked_models.preview(data,asset,selection)
+    from . import stream_ima
+    if asset.get('layout') == stream_ima.LAYOUT:return stream_ima.preview(data,asset,selection)
     if asset.get('layout') == runtime_direct_models.LAYOUT:return runtime_direct_models.preview(data,asset,selection)
     from . import runtime_variable_lz_models
     if asset.get('layout') == runtime_variable_lz_models.LAYOUT:return runtime_variable_lz_models.preview(data,asset,selection)
