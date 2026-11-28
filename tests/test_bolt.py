@@ -2,7 +2,10 @@
 
 import struct
 
+import pytest
+
 from decompassets import n64
+from decompassets.formats import AssetError
 from decompassets.n64 import bolt, bolt_audio
 
 
@@ -70,3 +73,18 @@ def test_bolt_tim_image_requires_complete_palette_and_pixels():
     damaged = bytearray(image)
     damaged[-5] ^= 1  # image height no longer fits the member
     assert bolt.regions(damaged)[0]['layout'] != bolt.TIM
+
+
+def test_bolt_tim_palette_rows_are_selectable_and_bounded():
+    palettes = struct.pack('<16H', *range(16))+struct.pack('<16H', *range(16,32))
+    tim = (struct.pack('<II', 0x10, 8) + struct.pack('<I4H', 76, 0, 0, 16, 2) + palettes
+           + struct.pack('<I4H', 16, 0, 0, 1, 2) + b'\x10\x32\x54\x76')
+    image = archive([(10, tim)])
+    row, = bolt.regions(image)
+    assert row['palettes'] == 2
+    first = n64.preview(image, row, {'palette': 0})
+    second = n64.preview(image, row, {'palette': 1})
+    assert first['data_url'] != second['data_url'] and second['settings']['palette'] == 1
+    with pytest.raises(AssetError):
+        n64.preview(image, row, {'palette': 2})
+    assert bolt.tim_image(tim[:-1]) is None

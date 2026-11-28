@@ -120,6 +120,27 @@ TIM = 'bolt-tim'
 MEMBER = 'bolt-member'
 
 
+def tim_image(data):
+    """Read one complete indexed TIM and its bounded palette rows."""
+    if len(data) < 32:
+        return None
+    magic, flags, size, _, _, width, palettes = struct.unpack_from('<III4H',data)
+    colors = {8:16, 9:256}.get(flags)
+    if (magic != 0x10 or not colors or width != colors or not 1 <= palettes <= 256
+            or size != 12+colors*2*palettes):
+        return None
+    at = 8+size
+    if at+12 > len(data):
+        return None
+    length, _, _, words, height = struct.unpack_from('<I4H',data,at)
+    image_width = words*(4 if flags == 8 else 2)
+    if (not 0 < image_width <= 1024 or not 0 < height <= 1024
+            or length != 12+words*height*2 or at+length != len(data)):
+        return None
+    return ('ci4' if flags == 8 else 'ci8',image_width,height,palettes,
+            memoryview(data)[20:at],memoryview(data)[at+12:])
+
+
 def texture_settings(member):
     # The RGBA pages are 32 pixels wide and contain one or two rows of
     # 32-pixel tiles. Four-bit sprites have separate dimension conventions.
@@ -143,12 +164,13 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
             data, used = decoded
             raw = dict(offset=member.offset,size=used,expanded_size=member.expanded,
                        archive_path=f'BOLT {base:08X}/Member {index+1}',member_storage='stored' if member.stored else 'BOLT LZSS')
-            if tim := bind_textures._tim(data):
-                _, width, height = tim[:3]
+            if tim := tim_image(data):
+                _, width, height, palettes = tim[:4]
                 results.append(dict(**raw,kind='image',layout=TIM,label=f'BOLT TIM image {index+1}',
-                                    confidence='validated',width=width,height=height,frames=1,palettes=1,
+                                    confidence='validated',width=width,height=height,frames=1,palettes=palettes,
                                     reason='The bounded archive member contains a complete TIM palette and image.',
-                                    preview_settings=dict(format='auto',source='rom',offset=member.offset)))
+                                    preview_settings=dict(format='auto',source='rom',offset=member.offset,
+                                                          width=width,height=height)))
             elif settings := texture_settings(member):
                 results.append(dict(**raw,kind='image',layout=TEXTURE,
                                     label=f'BOLT texture {index+1}',confidence='inferred',frames=1,palettes=0,levels=[],
@@ -189,10 +211,13 @@ def preview(image,asset,selection):
         result = display_meshes.preview(data,dict(offset=lo,size=hi-lo,address_maps=[(None,0)],
                                                    label=asset['label'],preview_settings={}),{})
     elif asset['layout'] == TIM:
-        tim = bind_textures._tim(data)
+        tim = tim_image(data)
         if not tim:
             raise formats.AssetError('The BOLT TIM image changed. Scan the ROM again.')
-        width, height, pixels = bind_textures._tim_pixels(tim)
+        name, width, height, palettes, colors, texels = tim
+        palette = formats.integer(selection.get('palette',0),'Palette',0,palettes-1)
+        stride = (16 if name == 'ci4' else 256)*2
+        width, height, pixels = bind_textures._tim_pixels((name,width,height,colors[palette*stride:(palette+1)*stride],texels))
         result = dict(media='image',data_url='data:image/png;base64,'+base64.b64encode(
             formats._png(width,height,pixels)).decode(),
             details=dict(width=width,height=height,format=tim[0],note=asset['reason']))
@@ -204,6 +229,8 @@ def preview(image,asset,selection):
     result['settings'] = dict(source='rom',format='auto',offset=start)
     if asset['layout'] == MODEL:
         result['settings']['mesh'] = index
+    elif asset['layout'] == TIM:
+        result['settings']['palette'] = palette
     result['decoded'] = dict(codec=asset['member_storage'],bytes=len(decoded[0]),block_offset=start,member=asset['archive_path'])
     return result
 
