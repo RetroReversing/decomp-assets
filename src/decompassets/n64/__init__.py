@@ -33,6 +33,7 @@
 - dialogue.py: scene headings, cue text and speaker keys in indexed RAW! scripts.
 - dean_audio.py: DEAN stream directories and audio metadata.
 - audio.py: libultra B1 sound banks, their sample tables and mono VADPCM previews.
+- bk_audio.py: bounded instrument banks with file-relative VADPCM samples.
 - rnc_control_audio.py: checked compressed controls and a uniquely corroborated sample table.
 - ptr_audio.py: libmus PtrTablesV2 banks, marked wave tables and sequences.
 - rnc_meshes.py: EMsh polygon tables and delta-encoded positions in byte-sum RNC blocks.
@@ -71,6 +72,7 @@ def regions(image, *, context=None, **kwargs):
         be_iwad_maps,
         big_models,
         bind,
+        bk_audio,
         blast_textures,
         bnkb_audio,
         bolt,
@@ -270,6 +272,7 @@ def regions(image, *, context=None, **kwargs):
     )
     display_meshes = []
     sound_banks = audio.regions(image,context=context,**kwargs)
+    sound_banks.extend(bk_audio.regions(image,**kwargs))
     pointer_banks = ptr_audio.regions(image,**kwargs)
     known=(textures.regions(image,**kwargs)+texture_packs.regions(image,**kwargs)+display_lists.regions(image,models=display_meshes,**kwargs)
            +ffs.regions(image,**kwargs)+ffs_models.regions(image,**kwargs)+rare_models.regions(image,**kwargs)+rare_assets.regions(image,**kwargs)+uv_textures.regions(image,**kwargs)+blast_textures.regions(image,**kwargs)+reloc_files.regions(image,**kwargs)+mainfs.regions(image,**kwargs)+mainfs_models.regions(image,**kwargs)+fla2.regions(image,**kwargs)
