@@ -57,7 +57,9 @@ def _observed(ram, task):
         if source[0] == 0xfd100000:
             palette = None
         if (source[0] == 0xfd100000 and command[1] == (0xe8000000, 0)
-                and command[2][0] >> 24 == 0xf5 and command[3] == (0xe6000000, 0)
+                and command[2][0] >> 24 == 0xf5 and command[2][0] & 0x1ff == 0x100
+                and (command[2][1] >> 24 & 7) == (command[4][1] >> 24 & 7)
+                and command[3] == (0xe6000000, 0)
                 and command[4][0] >> 24 == 0xf0 and command[5] == (0xe7000000, 0)
                 and ((command[4][1] >> 14) & 1023)+1 >= 256):
             pointer = source[1] & 0x1fffffff
@@ -127,7 +129,7 @@ def regions(image, frames, *, check=lambda: None):
                  frames=1, palettes=1, levels=items[0]['levels'], digest=digest,
                  preview_settings=dict(source='rom', format='auto', offset=start, width=items[0]['width'],
                                        height=items[0]['height'], display_format='ci8'),
-                 reason='A submitted graphics task covers the image and supplies its palette; '
+                 reason='A submitted graphics task covers this image area and supplies its palette; '
                         'all pixels match a unique decompressed cartridge resource.')
             for (start, size, digest), items in groups.items()]
 
