@@ -69,12 +69,15 @@ def _parse(image, offset, check=lambda: None):
         return None
     rows = list(sn64._SEQUENCE_ENTRY.iter_unpack(inflated_dir[0]))
     sequence_start = directory_start+packed_dir
-    sequences, sequence_end = [], sequence_start
+    sequences, sequence_end, total = [], sequence_start, 0
     for i, (tracks, flags, length, relative, reserved) in enumerate(rows):
         check()
         if (flags != 0x100 or reserved or not 0 < tracks <= 32
                 or not tracks*sn64._TRACK.size <= length <= _MAX_CONTROL
                 or sequence_start+relative != sequence_end):
+            return None
+        total += length
+        if total > 32 * 1024 * 1024:
             return None
         next_offset = rows[i+1][3] if i+1 < len(rows) else min(len(image)-sequence_start, relative+_MAX_CONTROL)
         if not relative < next_offset <= len(image)-sequence_start:
