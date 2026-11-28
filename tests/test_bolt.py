@@ -88,3 +88,19 @@ def test_bolt_tim_palette_rows_are_selectable_and_bounded():
     with pytest.raises(AssetError):
         n64.preview(image, row, {'palette': 2})
     assert bolt.tim_image(tim[:-1]) is None
+
+
+def test_bolt_tim_sequence_previews_each_complete_image():
+    palette = struct.pack('<16H', *range(16))
+    tim = (struct.pack('<II', 0x10, 8) + struct.pack('<I4H', 44, 0, 0, 16, 1) + palette
+           + struct.pack('<I4H', 16, 0, 0, 1, 2) + b'\x10\x32\x54\x76')
+    other = tim[:-4]+b'\x01\x23\x45\x67'
+    image = archive([(10, tim+other)])
+    row, = bolt.regions(image)
+    assert row['texture_count'] == 2
+    first = n64.preview(image, row, {'texture': 0})
+    second = n64.preview(image, row, {'texture': 1})
+    assert first['data_url'] != second['data_url'] and second['settings']['texture'] == 1
+    with pytest.raises(AssetError):
+        n64.preview(image, row, {'texture': 2})
+    assert not bolt.tim_sequence(tim+other[:-1])
