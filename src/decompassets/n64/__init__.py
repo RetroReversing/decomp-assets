@@ -661,6 +661,7 @@ def preview(data, asset, selection):
         romdisk_art,
         romdisk_speech,
         runtime_direct_models,
+        runtime_lzw_textures,
         runtime_packed_graphics,
         runtime_textures,
         runtime_tiled_textures,
@@ -921,6 +922,7 @@ def preview(data, asset, selection):
     from . import runtime_chunked_models
     if asset.get('layout') == runtime_chunked_models.LAYOUT:return runtime_chunked_models.preview(data,asset,selection)
     if asset.get('layout') == runtime_direct_models.LAYOUT:return runtime_direct_models.preview(data,asset,selection)
+    if asset.get('layout') == runtime_lzw_textures.LAYOUT:return runtime_lzw_textures.preview(data,asset,selection)
     from . import runtime_zlib_models
     if asset.get('layout') == runtime_zlib_models.LAYOUT:return runtime_zlib_models.preview(data,asset,selection)
     from . import runtime_burp_models
