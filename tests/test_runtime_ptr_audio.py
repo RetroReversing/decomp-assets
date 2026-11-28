@@ -78,3 +78,18 @@ def test_too_many_wave_markers_cannot_hide_a_later_boundary():
     image, ram = example()
     crowded = image + ptr_audio.WAVES * ptr_audio.MAX_BANKS
     assert not runtime_ptr_audio.regions(crowded, [bytes(ram), bytes(ram)])
+
+
+def test_unaligned_wave_table_uses_relative_sample_alignment():
+    image, ram = example()
+    image = image[:320] + bytes(8) + image[320:]
+    for offset in (48, 112):
+        value = struct.unpack_from('>I', ram, 1024+offset)[0]
+        struct.pack_into('>I', ram, 1024+offset, value+8)
+    found = runtime_ptr_audio.regions(image, [bytes(ram), bytes(ram)])
+    assert len(found) == 3 and found[0]['offset'] == 328
+    preview = n64.preview(image, found[0], {'sample': 0})
+    with wave.open(io.BytesIO(base64.b64decode(preview['data_url'].split(',')[1]))) as audio:
+        assert audio.getnframes() > 0
+    struct.pack_into('>I', ram, 1024+48, 345)
+    assert not runtime_ptr_audio.regions(image, [bytes(ram), bytes(ram)])
