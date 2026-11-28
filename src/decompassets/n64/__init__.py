@@ -3,6 +3,7 @@
 - textures.py: indexed texture banks (CI4/CI8, RGBA32, the six-level RGBA16 mipmap layout), raw or RNC-packed.
 - constructed_resource_textures.py: indexed packed textures identified by loader and drawing code.
 - runtime_packed_tiles.py: captured CI4 tiles in bounded byte-coded resources.
+- runtime_lsb_lz.py: captured CI4 tiles in bounded LSB-first LZ streams.
 - runtime_lzo_block_ci4.py: captured CI4 textures in LZO resources after nibble and palette conversion.
 - runtime_full_tiled.py: complete non-indexed images identified by captured tiled loads.
 - rnc_textures.py: descriptor-table texture banks inside byte-sum RNC blocks.
@@ -948,6 +949,8 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_direct_models.LAYOUT:return runtime_direct_models.preview(data,asset,selection)
     from . import runtime_variable_lz_models
     if asset.get('layout') == runtime_variable_lz_models.LAYOUT:return runtime_variable_lz_models.preview(data,asset,selection)
+    from . import runtime_lsb_lz
+    if asset.get('layout') == runtime_lsb_lz.LAYOUT:return runtime_lsb_lz.preview(data,asset,selection)
     if asset.get('layout') == runtime_lzw_textures.LAYOUT:return runtime_lzw_textures.preview(data,asset,selection)
     if asset.get('layout') == runtime_variable_lz.LAYOUT:return runtime_variable_lz.preview(data,asset,selection)
     if asset.get('layout') == runtime_deflate_ci8.LAYOUT:return runtime_deflate_ci8.preview(data,asset,selection)
