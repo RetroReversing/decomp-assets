@@ -913,6 +913,8 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_packed_graphics.MODEL:return runtime_packed_graphics.preview_model(data,asset,selection)
     from . import runtime_erz_models
     if asset.get('layout') == runtime_erz_models.LAYOUT:return runtime_erz_models.preview(data,asset,selection)
+    from . import runtime_edl_models
+    if asset.get('layout') == runtime_edl_models.LAYOUT:return runtime_edl_models.preview(data,asset,selection)
     from . import runtime_deflate_models
     if asset.get('layout') == runtime_deflate_models.LAYOUT:return runtime_deflate_models.preview(data,asset,selection)
     from . import runtime_chunked_models

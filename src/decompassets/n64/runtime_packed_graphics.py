@@ -1,4 +1,5 @@
 """Link runtime texture loads to indexed, compressed cartridge resources."""
+import hashlib
 import re
 import struct
 import zlib
@@ -114,9 +115,10 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     # Raw streams have no signature. Only probe aligned boundaries after zero
     # padding; complete runtime pixel or vertex matches are required below.
     candidates += list(islice(_deflate_candidates(image,check),4096))
-    from . import runtime_deflate_models, runtime_erz_models, runtime_zip_models
+    from . import runtime_deflate_models, runtime_edl_models, runtime_erz_models, runtime_zip_models
     erz_batches = runtime_zip_models._batches(snapshots, check)
     erz_total = 0
+    edl_observed = runtime_edl_models.observations(snapshots, check) if any(c[2] == 'edl' for c in candidates) else []
     model_observations = runtime_deflate_models.observations(snapshots, check)
     observations = []
     groups_by_snapshot = []
@@ -176,6 +178,15 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                                   triangles=sum(m['triangles'] for m in local_meshes),
                                   preview_settings=dict(source='rom', format='auto', offset=start),
                                   reason='Captured vertex loads match a checksum-verified resource; adjacent triangle commands resolve against those vertices.'))
+        if codec == 'edl' and edl_observed:
+            local = runtime_edl_models.meshes(data, edl_observed, check)
+            if local:
+                found.append(dict(offset=start, size=used, kind='3d model', media='model',
+                                  layout=runtime_edl_models.LAYOUT, label='Runtime-backed EDL models',
+                                  confidence='validated', digest=hashlib.sha256(data).hexdigest(), meshes=local,
+                                  vertices=sum(m['vertices'] for m in local), triangles=sum(m['triangles'] for m in local),
+                                  preview_settings=dict(source='rom', format='auto', offset=start),
+                                  reason='Task-reached triangles use positions matched to the same resource observed in RAM.'))
         items = {}
         bases = {}
         for ram, command_start, command_end, pointer, shift, prefix in observations:
