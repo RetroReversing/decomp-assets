@@ -752,6 +752,7 @@ def preview(data, asset, selection):
     if asset.get('layout')==paged_models.LAYOUT:return paged_models.preview(data,asset,selection)
     if asset.get('layout')==packed_anim.LAYOUT:return packed_anim.preview(data,asset,selection)
     if asset.get('layout') == sn64_compressed.LAYOUT:return sn64_compressed.preview(data,asset,selection)
+    if asset.get('layout') == sn64_compressed.MUSIC:return sn64_compressed.preview_music(data,asset,selection)
     if asset.get('layout')=='sn64-sequences':
         return sn64_music.preview(data,asset,selection) if asset.get('samples') else sn64.preview_directory(data,asset,selection)
     if asset.get('layout')==cartridge_scores.LAYOUT:return cartridge_scores.preview(data,asset,selection)

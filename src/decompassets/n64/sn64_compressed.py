@@ -1,4 +1,5 @@
 """SN64 banks with compressed control and sequence directories."""
+import base64
 import hashlib
 import re
 import struct
@@ -9,6 +10,7 @@ from .. import formats
 from . import audio, sn64
 
 LAYOUT = 'sn64-compressed-bank'
+MUSIC = 'sn64-compressed-sequences'
 _MAX_CONTROL = 4 * 1024 * 1024
 
 
@@ -89,7 +91,7 @@ def _parse(image, offset, check=lambda: None):
         if i+1 < len(rows) and sequence_start+next_offset-used_end > 1:
             return None
         sequence_end = sequence_start+next_offset if i+1 < len(rows) else used_end
-        sequences.append(dict(offset=sequence_start+relative, size=result[1], tracks=tracks))
+        sequences.append(dict(offset=sequence_start+relative, size=result[1], tracks=tracks, decoded_size=length))
     wave_base = sn64._align(sequence_end)
     if wave_base > len(image) or any(image[sequence_end:wave_base]):
         return None
@@ -132,10 +134,15 @@ def regions(image, *, check=lambda: None, **kwargs):
             result.append(dict(**common, offset=sample['offset'], size=sample['size'], label=sample['label'],
                                samples=[sample], preview_settings=dict(source='rom', format='auto',
                                                                         offset=sample['offset'])))
-        result.append(dict(kind='music sequence', media='metadata', layout='sn64-sequences', confidence='validated',
-                           label='Compressed SSEQ sequence directory', offset=seq, size=wave_base-seq,
-                           sequences=sequences, reason='Every compressed sequence matches its directory extent.',
-                           preview_settings=dict(source='rom', format='auto', offset=seq)))
+        playable = music_rows(image, at, body, wave_base, samples, sequences, check)
+        directory = dict(kind='music sequence', media='metadata', layout='sn64-sequences', confidence='validated',
+                         label='Compressed SSEQ sequence directory', offset=seq, size=wave_base-seq,
+                         sequences=sequences, reason='Every compressed sequence matches its directory extent.',
+                         preview_settings=dict(source='rom', format='auto', offset=seq))
+        if playable:
+            directory.update(media='audio', audio_kind='indexed sample directory', layout=MUSIC,
+                             control=at, control_digest=hashlib.sha256(body).hexdigest(), samples=playable)
+        result.append(directory)
     return result
 
 
@@ -151,3 +158,60 @@ def preview(image, asset, selection):
     rate = formats.integer(selection.get('rate', 22050), 'Sample rate', 1000, 192000)
     return audio.preview(image, {**asset, 'samples': [dict(item, rate=rate) for item in samples]},
                          selection, book_image=body)
+
+
+def music_rows(image, control, body, wave_base, samples, rows, check=lambda: None):
+    """Offer only songs whose tracks and every referenced instrument are understood."""
+    from . import sn64_music, uv_sequences
+    header = image[control:control+sn64._HEAD.size]
+    voices = sn64_music.programs(header+body, 0, wave_base, samples)
+    if not voices:
+        return []
+    found = []
+    for index, row in enumerate(rows):
+        check()
+        unpacked = _inflate(image[row['offset']:row['offset']+row['size']], row['decoded_size'])
+        if not unpacked:
+            continue
+        raw = unpacked[0]
+        local = dict(offset=0, size=len(raw), tracks=row['tracks'])
+        if not int.from_bytes(raw[:2], 'big') & 0x100 or not (score := sn64_music.sequence(raw, local)):
+            continue
+        notes = sum(event.status & 0xf0 == 0x90 and event.duration and event.data[1] for event in score[1])
+        resolved = uv_sequences.note_voices(score[1], voices)
+        if (notes and uv_sequences._bank_covers([score[1]], voices)
+                and any(voice and voice['gain'] for _, voice in resolved)):
+            found.append(dict(offset=row['offset'], size=row['size'], sequence=index, codec='SSEQ',
+                              label=f'Sequence {index}', preview_available=True))
+    return found
+
+
+def preview_music(image, asset, selection):
+    from . import compact_midi_render, sn64_music, uv_sequences
+    index = formats.integer(selection.get('sample', 0), 'Sequence', 0, len(asset['samples'])-1)
+    parsed = _parse(image, asset['control'])
+    if not parsed or hashlib.sha256(parsed[0]).hexdigest() != asset.get('control_digest'):
+        raise formats.AssetError('The compressed sound bank changed. Scan ROM Explorer again.')
+    body, samples, seq, wave_base, rows = parsed
+    voices = sn64_music.programs(image[asset['control']:asset['control']+sn64._HEAD.size]+body,
+                                 0, wave_base, samples)
+    entry = asset['samples'][index]
+    number = entry['sequence']
+    if (seq != asset['offset'] or not voices or number >= len(rows)
+            or rows[number]['offset'] != entry['offset'] or rows[number]['size'] != entry['size']):
+        raise formats.AssetError('The sequence directory changed. Scan ROM Explorer again.')
+    row = rows[number]
+    unpacked = _inflate(image[row['offset']:row['offset']+row['size']], row['decoded_size'])
+    raw = unpacked[0] if unpacked else b''
+    score = sn64_music.sequence(raw, dict(offset=0, size=len(raw), tracks=row['tracks'])) if raw else None
+    if not score or not uv_sequences._bank_covers([score[1]], voices):
+        raise formats.AssetError('The sequence data changed. Scan ROM Explorer again.')
+    pcm, stats = compact_midi_render.render(image, wave_base, score[0], score[1],
+                                            uv_sequences.note_voices(score[1], voices), book_image=body)
+    payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2,
+                                              rate=compact_midi_render.RATE, length=len(pcm)))
+    details.update(stats, format='SSEQ', sample=index,
+                   note='Single-pass sample-backed preview. Envelopes, held-note bends and repeated loops can differ.')
+    return dict(media='audio', mime='audio/wav', details=details,
+                data_url='data:audio/wav;base64,'+base64.b64encode(payload).decode(),
+                settings=dict(asset['preview_settings'], sample=index))
