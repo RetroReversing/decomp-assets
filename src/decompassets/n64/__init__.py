@@ -2,6 +2,7 @@
 
 - textures.py: indexed texture banks (CI4/CI8, RGBA32, the six-level RGBA16 mipmap layout), raw or RNC-packed.
 - constructed_resource_textures.py: indexed packed textures identified by loader and drawing code.
+- runtime_packed_tiles.py: captured CI4 tiles in bounded byte-coded resources.
 - rnc_textures.py: descriptor-table texture banks inside byte-sum RNC blocks.
 - rnc_segmented_resources.py: display lists, textures and vertices in checked consecutive RNC blocks.
 - rnc_inline_meshes.py: local display-list meshes in checked RNC blocks with inline vertices.
@@ -667,6 +668,7 @@ def preview(data, asset, selection):
         runtime_direct_models,
         runtime_lzw_textures,
         runtime_packed_graphics,
+        runtime_packed_tiles,
         runtime_textures,
         runtime_tiled_textures,
         runtime_yay_graphics,
@@ -767,6 +769,7 @@ def preview(data, asset, selection):
     if asset.get('layout')==constructed_resource_textures.LAYOUT:return constructed_resource_textures.preview(data,asset,selection)
     if asset.get('layout')==runtime_textures.LAYOUT:return runtime_textures.preview(data,asset,selection)
     if asset.get('layout')==runtime_tiled_textures.LAYOUT:return runtime_tiled_textures.preview(data,asset,selection)
+    if asset.get('layout')==runtime_packed_tiles.LAYOUT:return runtime_packed_tiles.preview(data,asset,selection)
     if asset.get('layout')==iain_textures.LAYOUT:return iain_textures.preview(data,asset,selection)
     if asset.get('layout') == f3dex_tiles.LAYOUT:return f3dex_tiles.preview(data,asset,selection)
     if asset.get('layout') == bounded_lz_models.LAYOUT:return bounded_lz_models.preview(data,asset,selection)
