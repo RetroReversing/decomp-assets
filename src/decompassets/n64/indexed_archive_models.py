@@ -25,11 +25,15 @@ def meshes(data, check=lambda: None):
 
 def regions(image, *, check=lambda: None, **kwargs):
     result=[]
-    for row in indexed_runtime_archive.members(image,check):
+    rows=indexed_runtime_archive.members(image,check) or indexed_runtime_archive.compressed_members(image,check)
+    expanded=0
+    for row in rows:
         check()
-        if not row['compressed'] or row['vram']>>24 not in (3,4,5,11):continue
+        if not row['compressed'] or 'vram' in row and row['vram']>>24 not in (3,4,5,11):continue
         try:data=indexed_runtime_archive.unpack(image,row)
         except formats.AssetError:continue
+        expanded+=len(data)
+        if expanded>128*1024*1024:break
         found=meshes(data,check)
         if not found:continue
         listed=[dict(label=f'Mesh {i+1}',**item) for i,item in enumerate(found)]
