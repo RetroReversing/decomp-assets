@@ -671,6 +671,7 @@ def preview(data, asset, selection):
         runtime_packed_tiles,
         runtime_textures,
         runtime_tiled_textures,
+        runtime_variable_lz,
         runtime_yay_graphics,
         runtime_zip_models,
         rzip_audio,
@@ -933,6 +934,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_chunked_models.LAYOUT:return runtime_chunked_models.preview(data,asset,selection)
     if asset.get('layout') == runtime_direct_models.LAYOUT:return runtime_direct_models.preview(data,asset,selection)
     if asset.get('layout') == runtime_lzw_textures.LAYOUT:return runtime_lzw_textures.preview(data,asset,selection)
+    if asset.get('layout') == runtime_variable_lz.LAYOUT:return runtime_variable_lz.preview(data,asset,selection)
     if asset.get('layout') == runtime_deflate_ci8.LAYOUT:return runtime_deflate_ci8.preview(data,asset,selection)
     from . import runtime_zlib_models
     if asset.get('layout') == runtime_zlib_models.LAYOUT:return runtime_zlib_models.preview(data,asset,selection)
