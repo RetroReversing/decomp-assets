@@ -661,6 +661,7 @@ def preview(data, asset, selection):
         rnx_atlas,
         romdisk_art,
         romdisk_speech,
+        runtime_deflate_ci8,
         runtime_direct_models,
         runtime_lzw_textures,
         runtime_packed_graphics,
@@ -924,6 +925,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_chunked_models.LAYOUT:return runtime_chunked_models.preview(data,asset,selection)
     if asset.get('layout') == runtime_direct_models.LAYOUT:return runtime_direct_models.preview(data,asset,selection)
     if asset.get('layout') == runtime_lzw_textures.LAYOUT:return runtime_lzw_textures.preview(data,asset,selection)
+    if asset.get('layout') == runtime_deflate_ci8.LAYOUT:return runtime_deflate_ci8.preview(data,asset,selection)
     from . import runtime_zlib_models
     if asset.get('layout') == runtime_zlib_models.LAYOUT:return runtime_zlib_models.preview(data,asset,selection)
     from . import runtime_burp_models
