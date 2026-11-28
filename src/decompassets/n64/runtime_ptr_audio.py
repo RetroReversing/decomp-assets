@@ -44,7 +44,7 @@ def _bank(image, ram, at, markers, check):
             return None
         start, size, codec, flag, loop, book = struct.unpack_from('>IIBBxxII', ram, record)
         if (codec not in (0, 1) or flag != 1 or not size or size > audio.MAX_BYTES
-                or start % 16 or start+size > len(image)):
+                or start+size > len(image)):
             return None
         sample = dict(offset=start, size=size, rate=ptr_audio.DEFAULT_RATE,
                       codec='N64 VADPCM' if codec == 0 else 'PCM16 big endian', instrument=index)
@@ -92,7 +92,10 @@ def _bank(image, ram, at, markers, check):
                   (i+1 == len(markers) or end <= markers[i+1])]
     if len(candidates) != 1:
         return None
-    return markers[candidates[0]], samples
+    marker = markers[candidates[0]]
+    if any((sample['offset']-marker) % 16 for sample in samples):
+        return None
+    return marker, samples
 
 
 def regions(image, snapshots, *, check=lambda: None):
