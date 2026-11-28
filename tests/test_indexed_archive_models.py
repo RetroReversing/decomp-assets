@@ -35,6 +35,7 @@ def test_offset_only_archive_models_preview(monkeypatch):
     monkeypatch.setattr(module.indexed_runtime_archive, 'unpack', lambda *_: bytes(model()))
     result = module.regions(b'test')
     assert len(result) == 1
+    assert result[0]['vertices'] == 3
     assert result[0]['triangles'] == 1
     preview = module.preview(b'test', result[0], {})
     assert preview['details']['vertices'] == 3

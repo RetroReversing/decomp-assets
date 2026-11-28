@@ -39,7 +39,8 @@ def regions(image, *, check=lambda: None, **kwargs):
         listed=[dict(label=f'Mesh {i+1}',**item) for i,item in enumerate(found)]
         result.append(dict(offset=row['start'],size=row['end']-row['start'],compressed=True,kind='3d model',media='model',
                            layout=LAYOUT,confidence='validated',label=f'Archive member {row["index"]} meshes',
-                           meshes=listed,nodes=len(listed),triangles=sum(x['triangles'] for x in listed),
+                           meshes=listed,nodes=len(listed),vertices=sum(x['vertices'] for x in listed),
+                           triangles=sum(x['triangles'] for x in listed),
                            reason='A bounded archive member contains closed display lists whose vertex and triangle references resolve.',
                            preview_settings=dict(format='auto',source='rom',offset=row['start'],mesh=0)))
     return result
