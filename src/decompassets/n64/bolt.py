@@ -1,12 +1,13 @@
 """Bounded reader for big-endian, grouped BOLT archives."""
 
+import base64
 import re
 import struct
 from dataclasses import dataclass
 from itertools import pairwise
 
 from ..formats import MAX_BYTES
-from . import bolt_audio
+from . import bind_textures, bolt_audio
 
 ENTRY = struct.Struct('>4B3I')
 MAX_MEMBERS = 4096
@@ -115,6 +116,7 @@ def archives(image, check):
 
 
 TEXTURE = 'bolt-texture'
+TIM = 'bolt-tim'
 MEMBER = 'bolt-member'
 
 
@@ -141,7 +143,13 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
             data, used = decoded
             raw = dict(offset=member.offset,size=used,expanded_size=member.expanded,
                        archive_path=f'BOLT {base:08X}/Member {index+1}',member_storage='stored' if member.stored else 'BOLT LZSS')
-            if settings := texture_settings(member):
+            if tim := bind_textures._tim(data):
+                _, width, height = tim[:3]
+                results.append(dict(**raw,kind='image',layout=TIM,label=f'BOLT TIM image {index+1}',
+                                    confidence='validated',width=width,height=height,frames=1,palettes=1,
+                                    reason='The bounded archive member contains a complete TIM palette and image.',
+                                    preview_settings=dict(format='auto',source='rom',offset=member.offset)))
+            elif settings := texture_settings(member):
                 results.append(dict(**raw,kind='image',layout=TEXTURE,
                                     label=f'BOLT texture {index+1}',confidence='inferred',frames=1,palettes=0,levels=[],
                                     reason='The checked archive member uses a known texture record type and page length.',
@@ -180,6 +188,14 @@ def preview(image,asset,selection):
         lo,hi,_,_ = parts[index]
         result = display_meshes.preview(data,dict(offset=lo,size=hi-lo,address_maps=[(None,0)],
                                                    label=asset['label'],preview_settings={}),{})
+    elif asset['layout'] == TIM:
+        tim = bind_textures._tim(data)
+        if not tim:
+            raise formats.AssetError('The BOLT TIM image changed. Scan the ROM again.')
+        width, height, pixels = bind_textures._tim_pixels(tim)
+        result = dict(media='image',data_url='data:image/png;base64,'+base64.b64encode(
+            formats._png(width,height,pixels)).decode(),
+            details=dict(width=width,height=height,format=tim[0],note=asset['reason']))
     elif asset['layout'] == bolt_audio.VOX:
         result = bolt_audio.preview(data,asset)
     else:

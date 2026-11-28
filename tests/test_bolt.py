@@ -55,3 +55,18 @@ def test_bolt_voice_uses_the_recorded_sample_rate():
     assert n64.preview(image, row, {})['details']['rate'] == 11025
     for damaged in (voice[:2]+b'\x00\x00'+voice[4:], voice[:-1], voice[:11]+b'\x01'+voice[12:]):
         assert bolt_audio.voice(damaged) is None
+
+
+def test_bolt_tim_image_requires_complete_palette_and_pixels():
+    palette = b''.join(struct.pack('<H', value) for value in range(16))
+    tim = (struct.pack('<II', 0x10, 8) + struct.pack('<I4H', 44, 0, 0, 16, 1) + palette
+           + struct.pack('<I4H', 16, 0, 0, 1, 2) + b'\x10\x32\x54\x76')
+    image = archive([(10, tim)])
+    row, = bolt.regions(image)
+    assert row['layout'] == bolt.TIM and (row['width'], row['height']) == (4, 2)
+    preview = n64.preview(image, row, {})
+    assert preview['data_url'].startswith('data:image/png;base64,')
+    assert preview['details']['format'] == 'ci4'
+    damaged = bytearray(image)
+    damaged[-5] ^= 1  # image height no longer fits the member
+    assert bolt.regions(damaged)[0]['layout'] != bolt.TIM
