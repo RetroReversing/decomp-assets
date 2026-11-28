@@ -2,9 +2,10 @@
 
 import re
 import struct
+from itertools import pairwise
 
 from .. import formats
-from . import mwo_graphics
+from . import display_lists, mwo_graphics
 
 LAYOUT = 'runtime-yay0-textures'
 MAX_EXPANDED = 128 * 1024 * 1024
@@ -39,33 +40,52 @@ def _assignments(ram):
     return found
 
 
-def _items(data, ram, assignments):
+def _graphics(data, ram, assignments):
     """Require a unique complete loaded resource and its segment assignment."""
     if len(data) < 128 or len(data) > len(ram):
-        return []
+        return [], []
     prefix = next((data[x:x+64] for x in (0,64,128,256,512)
                    if x+64 <= len(data) and len(set(data[x:x+64])) >= 8
                    and data.find(data[x:x+64]) == x and data.find(data[x:x+64],x+1) < 0), None)
     if prefix is None:
-        return []
+        return [], []
     shift = data.find(prefix)
     at = ram.find(prefix)
     if at < 0 or ram.find(prefix,at+1) >= 0:
-        return []
+        return [], []
     base = at-shift
     if base < 0 or ram[base:base+len(data)] != data:
-        return []
+        return [], []
     segments = {segment for segment,address in assignments if address == base}
     if not segments:
-        return []
+        return [], []
     # Resolve only this resource's own segmented texture pointers. The
     # captured segment assignment and complete payload independently agree.
     commands = bytearray(data)
     for pos in range(0,len(commands)-7,8):
         word, address = struct.unpack_from('>II',commands,pos)
-        if word >> 24 == 0xfd and address >> 24 in segments and address & 0xffffff < len(data):
+        if ((word >> 24 == 0xfd or display_lists._vertex_count(word))
+                and address >> 24 in segments and address & 0xffffff < len(data)):
             struct.pack_into('>I',commands,pos+4,0x80000000 | (address & 0xffffff))
-    return list(mwo_graphics.texture_items(commands,dict(start=0,end=len(commands)),data,0))
+    textures = list(mwo_graphics.texture_items(commands,dict(start=0,end=len(commands)),data,0))
+    vertices, loads = display_lists._commands(data,lambda: None)
+    meshes, seen = [], set()
+    for group in display_lists._files(vertices,loads):
+        if not any(space in segments for _,space,_,_ in group['vertices']):
+            continue
+        end = min(group['end']+96,len(data)) & ~7
+        for start,stop in pairwise([*display_lists._starts(data,group),end]):
+            parsed = mwo_graphics._geometry(commands,data,0,start,stop)
+            raw = bytes(commands[start:stop])
+            if not parsed or raw in seen:
+                continue
+            seen.add(raw)
+            _, _, (_, points, faces) = parsed
+            meshes.append(dict(name=f'Mesh {len(meshes)+1}',commands=raw.hex(),base=0,
+                               vertices=len(points),triangles=len(faces)))
+            if len(meshes) >= 256:
+                return textures, meshes
+    return textures, meshes
 
 
 def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
@@ -86,18 +106,31 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         expanded += len(data)
         if expanded > MAX_EXPANDED:
             break
-        items = {}
+        items, meshes = {}, {}
         for ram,assignments in snapshots:
-            for item in _items(data,ram,assignments):
+            textures, models = _graphics(data,ram,assignments)
+            for item in textures:
                 items.setdefault(tuple(item['preview_settings'].items()),item)
-        if not items:
-            continue
-        textures = list(items.values())
-        first = textures[0]
-        found.append(dict(offset=start,size=used,expanded_size=len(data),kind='image',layout=LAYOUT,
-                          codec='yay0',label='Yay0 textures in a loaded segment',confidence='validated',
-                          textures=textures,frames=1,palettes=first['palettes'],levels=first['levels'],
-                          preview_settings=dict(first['preview_settings'] | {'source':'rom','offset':start}),
-                          reason='The complete decoded resource and its segment assignment match captured RAM; '
-                                 'embedded display commands describe these textures.'))
+            for model in models:
+                meshes.setdefault(model['commands'],model)
+        if items:
+            textures = list(items.values())
+            first = textures[0]
+            found.append(dict(offset=start,size=used,expanded_size=len(data),kind='image',layout=LAYOUT,
+                              codec='yay0',label='Yay0 textures in a loaded segment',confidence='validated',
+                              textures=textures,frames=1,palettes=first['palettes'],levels=first['levels'],
+                              preview_settings=dict(first['preview_settings'] | {'source':'rom','offset':start}),
+                              reason='The complete decoded resource and its segment assignment match captured RAM; '
+                                     'embedded display commands describe these textures.'))
+        if meshes:
+            from . import runtime_packed_graphics
+
+            models = list(meshes.values())
+            found.append(dict(offset=start,size=used,kind='3d model',media='model',
+                              layout=runtime_packed_graphics.MODEL,codec='yay0',
+                              label='Yay0 models in a loaded segment',confidence='validated',meshes=models,
+                              vertices=sum(m['vertices'] for m in models),triangles=sum(m['triangles'] for m in models),
+                              preview_settings=dict(source='rom',format='auto',offset=start),
+                              reason='The complete decoded resource and its segment assignment match captured RAM; '
+                                     'embedded display commands describe these local meshes.'))
     return found
