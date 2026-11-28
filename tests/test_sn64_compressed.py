@@ -57,3 +57,37 @@ def test_rejects_truncated_controls_and_missing_sample():
     assert not sn64.regions(image)
     image = fixture()
     assert not sn64.regions(image[:-1])
+
+
+def test_compressed_music_uses_validated_samples():
+    from decompassets.n64 import sn64 as uncompressed
+    from tests.test_sn64_music import music_fixture
+
+    original = music_fixture()
+    header = list(uncompressed._HEAD.unpack_from(original, 0))
+    body = original[uncompressed._HEAD.size:uncompressed._HEAD.size+header[6]]
+    directory = next(a for a in uncompressed.regions(original) if a['layout'] == 'sn64-sequences')
+    song = directory['sequences'][0]
+    track = original[song['offset']:song['offset']+song['size']]
+    packed = raw(body)
+    packed += bytes(-len(packed)%16)
+    header[4], header[5] = 0x1000000, len(packed)
+    bank = uncompressed._HEAD.pack(*header)+packed
+    bank += bytes(-len(bank)%16)
+    packed_track = raw(track)
+    entry = struct.pack('>HHIII', song['tracks'], 0x100, len(track), 0, 0)
+    packed_dir = raw(entry)
+    seq = struct.pack('>4s7I', b'SSEQ', 2, 0, 1, 0x1000000, len(packed_dir), len(entry), 0)
+    seq += packed_dir+packed_track
+    seq += bytes(-len(seq)%16)
+    sample = (bytes([0])+bytes([0x77])*8)*2
+    image = bytearray(bank+seq+sample)
+    directory = next(a for a in sn64.regions(image) if a.get('layout') == sn64.MUSIC)
+    assert len(directory['samples']) == 1
+    result = n64.preview(image, directory, {'sample': 0})
+    assert result['details']['mixed_notes'] == 1
+    with wave.open(io.BytesIO(base64.b64decode(result['data_url'].split(',')[1]))) as wav:
+        assert any(wav.readframes(wav.getnframes()))
+    image[directory['samples'][0]['offset']] ^= 255
+    with pytest.raises(formats.AssetError):
+        n64.preview(image, directory, {'sample': 0})
