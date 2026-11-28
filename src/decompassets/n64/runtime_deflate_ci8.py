@@ -52,8 +52,10 @@ def _observed(ram, task):
     for at in range(start, start+size-64, 8):
         command = [struct.unpack_from('>2I', ram, at+i*8) for i in range(8)]
         source = command[0]
-        if source[0] == 0xb8000000 or source[0] == 0x06010000:
+        if source[0] >> 24 == 0xb8 or source[0] == 0x06010000:
             break
+        if source[0] == 0xfd100000:
+            palette = None
         if (source[0] == 0xfd100000 and command[1] == (0xe8000000, 0)
                 and command[2][0] >> 24 == 0xf5 and command[3] == (0xe6000000, 0)
                 and command[4][0] >> 24 == 0xf0 and command[5] == (0xe7000000, 0)
