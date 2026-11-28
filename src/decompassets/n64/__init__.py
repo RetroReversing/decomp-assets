@@ -272,8 +272,9 @@ def regions(image, *, context=None, **kwargs):
            +sound_banks+rare_audio.regions(image,**kwargs)+paired_audio.regions(image,**kwargs)
            +pointer_banks+ptr_audio.sequences(image,**kwargs)+models.regions(image,**kwargs)
            +archived_models.regions(image,**kwargs)+rnx.regions(image,**kwargs)+dean_audio.regions(image,**kwargs)+dialogue.regions(image,**kwargs))
-    from . import indexed_bitstream_models
+    from . import indexed_bitstream_models, indexed_lzw_models
     known.extend(indexed_bitstream_models.regions(image, **kwargs))
+    known.extend(indexed_lzw_models.regions(image, **kwargs))
     known.extend(indexed_deflate_models.regions(image, **kwargs))
     known.extend(indexed_be_textures.regions(image, **kwargs))
     known.extend(indexed_partial_audio.regions(image, **kwargs))
@@ -931,6 +932,8 @@ def preview(data, asset, selection):
     if asset.get('layout') == indexed_bitstream_images.LAYOUT:return indexed_bitstream_images.preview(data,asset,selection)
     from . import indexed_bitstream_models
     if asset.get('layout') == indexed_bitstream_models.LAYOUT:return indexed_bitstream_models.preview(data,asset,selection)
+    from . import indexed_lzw_models
+    if asset.get('layout') == indexed_lzw_models.LAYOUT:return indexed_lzw_models.preview(data,asset,selection)
     from . import runtime_rle_sprites
     if asset.get('layout') == runtime_rle_sprites.LAYOUT:return runtime_rle_sprites.preview(data,asset,selection)
     if asset.get('layout') == runtime_zip_models.LAYOUT:return runtime_zip_models.preview(data,asset,selection)
