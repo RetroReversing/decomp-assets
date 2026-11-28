@@ -119,6 +119,19 @@ def test_budget_cancellation_and_preview_limits(monkeypatch):
         with pytest.raises(AssetError):ptr_audio.preview(image,asset,options)
 
 
+def test_wrong_table_checks_short_samples_before_spending_shared_budget():
+    image = bytes(16)+bytes(9*100)+bytes([0x0f])+bytes(8)
+    info = {'offset': len(image)+16, 'size': 0, 'samples': [
+        {'relative_offset': 16, 'size': 900, 'encoded_size': 900,
+         'codec': 'N64 VADPCM', 'predictors': 1},
+        {'relative_offset': 916, 'size': 9, 'encoded_size': 9,
+         'codec': 'N64 VADPCM', 'predictors': 1},
+    ]}
+    budget = [2]
+    assert not ptr_audio.fits(image, info, 0, budget, lambda: None)
+    assert budget == [1]
+
+
 def test_raw_song_preview_mixes_wave_bank_and_validates_table():
     from decompassets.n64 import libmus_song
 
