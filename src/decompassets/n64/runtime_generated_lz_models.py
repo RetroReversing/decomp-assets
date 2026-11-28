@@ -14,11 +14,15 @@ _MAX_FACES = 8192
 
 
 def _streams(image, check):
-    # The wide window and short copy lengths identify large resource streams;
-    # other LZ variants can be added when their loaders have been observed.
-    marker = b'\x00\x0a\x00\x05'
+    # Both parameter pairs have been observed loading generated geometry;
+    # arbitrary bit patterns can decode, so tasks must corroborate positions.
+    markers = (b'\x00\x0a\x00\x05', b'\x00\x09\x00\x04')
     pos = count = total = 0
-    while count < _MAX_CANDIDATES and (at := image.find(marker, pos)) >= 0:
+    while count < _MAX_CANDIDATES:
+        found = [at for marker in markers if (at := image.find(marker, pos)) >= 0]
+        if not found:
+            break
+        at = min(found)
         pos = at + 4
         if at < 4:
             continue
