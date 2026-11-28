@@ -141,6 +141,25 @@ def tim_image(data):
             memoryview(data)[20:at],memoryview(data)[at+12:])
 
 
+def tim_sequence(data):
+    """Read adjacent complete TIM images without accepting a partial tail."""
+    images = []
+    offset = 0
+    while offset < len(data) and len(images) < 256:
+        if offset+20 > len(data):
+            return []
+        palette_size = int.from_bytes(data[offset+8:offset+12],'little')
+        pixels = offset+8+palette_size
+        if pixels < offset+20 or pixels+12 > len(data):
+            return []
+        end = pixels+int.from_bytes(data[pixels:pixels+4],'little')
+        if end <= pixels or end > len(data) or not (tim := tim_image(data[offset:end])):
+            return []
+        images.append(tim)
+        offset = end
+    return images if offset == len(data) and len(images) >= 2 else []
+
+
 def texture_settings(member):
     # The RGBA pages are 32 pixels wide and contain one or two rows of
     # 32-pixel tiles. Four-bit sprites have separate dimension conventions.
@@ -164,7 +183,16 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
             data, used = decoded
             raw = dict(offset=member.offset,size=used,expanded_size=member.expanded,
                        archive_path=f'BOLT {base:08X}/Member {index+1}',member_storage='stored' if member.stored else 'BOLT LZSS')
-            if tim := tim_image(data):
+            if images := tim_sequence(data):
+                textures = [dict(frames=1,palettes=tim[3],preview_settings=dict(format='auto',
+                            width=tim[1],height=tim[2])) for tim in images]
+                results.append(dict(**raw,kind='image',layout=TIM,label=f'BOLT TIM bank {index+1}',
+                                    confidence='validated',textures=textures,texture_count=len(textures),
+                                    **(dict(width=images[0][1],height=images[0][2])
+                                       if len({tim[1:3] for tim in images}) == 1 else {}),
+                                    reason='The bounded archive member contains consecutive complete TIM images.',
+                                    preview_settings=dict(format='auto',source='rom',offset=member.offset)))
+            elif tim := tim_image(data):
                 _, width, height, palettes = tim[:4]
                 results.append(dict(**raw,kind='image',layout=TIM,label=f'BOLT TIM image {index+1}',
                                     confidence='validated',width=width,height=height,frames=1,palettes=palettes,
@@ -211,7 +239,9 @@ def preview(image,asset,selection):
         result = display_meshes.preview(data,dict(offset=lo,size=hi-lo,address_maps=[(None,0)],
                                                    label=asset['label'],preview_settings={}),{})
     elif asset['layout'] == TIM:
-        tim = tim_image(data)
+        images = tim_sequence(data)
+        index = formats.integer(selection.get('texture',0),'Texture',0,len(images)-1) if images else 0
+        tim = images[index] if images else tim_image(data)
         if not tim:
             raise formats.AssetError('The BOLT TIM image changed. Scan the ROM again.')
         name, width, height, palettes, colors, texels = tim
@@ -231,6 +261,8 @@ def preview(image,asset,selection):
         result['settings']['mesh'] = index
     elif asset['layout'] == TIM:
         result['settings']['palette'] = palette
+        if images:
+            result['settings']['texture'] = index
     result['decoded'] = dict(codec=asset['member_storage'],bytes=len(decoded[0]),block_offset=start,member=asset['archive_path'])
     return result
 
