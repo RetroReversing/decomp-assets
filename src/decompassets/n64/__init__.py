@@ -916,6 +916,8 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_direct_models.LAYOUT:return runtime_direct_models.preview(data,asset,selection)
     from . import runtime_zlib_models
     if asset.get('layout') == runtime_zlib_models.LAYOUT:return runtime_zlib_models.preview(data,asset,selection)
+    from . import runtime_burp_models
+    if asset.get('layout') == runtime_burp_models.LAYOUT:return runtime_burp_models.preview(data,asset,selection)
     from . import runtime_rle_sprites
     if asset.get('layout') == runtime_rle_sprites.LAYOUT:return runtime_rle_sprites.preview(data,asset,selection)
     if asset.get('layout') == runtime_zip_models.LAYOUT:return runtime_zip_models.preview(data,asset,selection)
