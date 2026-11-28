@@ -279,12 +279,14 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     from . import (
         runtime_chunked_models,
         runtime_direct_models,
+        runtime_packed_tiles,
         runtime_yay_graphics,
         runtime_zip_models,
         runtime_zlib_models,
     )
     return (found + runtime_chunked_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_direct_models.regions(image, snapshots, check=check)
+            + runtime_packed_tiles.regions(image, snapshots, check=check, progress=progress)
             + runtime_yay_graphics.regions(image, snapshots, check=check, progress=progress)
             + runtime_zip_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_zlib_models.regions(image, snapshots, check=check))
