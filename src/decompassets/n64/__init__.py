@@ -915,7 +915,7 @@ def preview(data, asset, selection):
     if asset.get('layout')=='f3dex-mesh':return display_meshes.preview(data,asset,selection)
     if asset.get('layout') in ('libmus-raw-song','libmus-binary-song','libmus-binary-effects'):return libmus_song.preview(data,asset,selection)
     if asset.get('layout')=='borg-dcm':return borg_dcm.preview(data,asset,selection)
-    if asset.get('layout') in (bolt.TEXTURE,bolt.MODEL,'bolt-vox'):return bolt.preview(data,asset,selection)
+    if asset.get('layout') in (bolt.TEXTURE,bolt.TIM,bolt.MODEL,'bolt-vox'):return bolt.preview(data,asset,selection)
     if asset.get('layout')==arithmetic_assets.TEXTURES:return arithmetic_assets.preview(data,asset,selection)
     if asset.get('layout')==arithmetic_descriptors.LAYOUT:return arithmetic_descriptors.preview(data,asset,selection)
     if asset.get('layout') in (yay0_scenes.IMAGE,yay0_scenes.MODEL):return yay0_scenes.preview(data,asset,selection)
