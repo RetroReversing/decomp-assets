@@ -76,7 +76,10 @@ def bank(image,offset, *, check=lambda:None):
 
 
 def fits(image,info,base,budget,check):
-    for sample in info['samples']:
+    # Reject a wrong table with its shortest samples first. Otherwise one
+    # long sample can consume the shared scan budget before a short sample
+    # rules it out, leaving unrelated later banks without a table search.
+    for sample in sorted(info['samples'], key=lambda sample: sample['size']):
         start=base+sample['relative_offset'];end=start+sample['size']
         if end>len(image) or start<info['offset']+info['size'] and info['offset']<end:return False
         if sample['codec']=='N64 VADPCM':
