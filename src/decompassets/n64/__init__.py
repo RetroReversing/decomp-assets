@@ -688,6 +688,7 @@ def preview(data, asset, selection):
         runtime_lzw_textures,
         runtime_packed_graphics,
         runtime_packed_tiles,
+        runtime_rnc_scl_textures,
         runtime_sprite_streams,
         runtime_textures,
         runtime_tiled_textures,
@@ -797,6 +798,7 @@ def preview(data, asset, selection):
     if asset.get('layout')==runtime_float_models.LAYOUT:return runtime_float_models.preview(data,asset,selection)
     if asset.get('layout')==runtime_lzo_block_ci4.LAYOUT:return runtime_lzo_block_ci4.preview(data,asset,selection)
     if asset.get('layout')==runtime_indexed_archive_textures.LAYOUT:return runtime_indexed_archive_textures.preview(data,asset,selection)
+    if asset.get('layout')==runtime_rnc_scl_textures.LAYOUT:return runtime_rnc_scl_textures.preview(data,asset,selection)
     if asset.get('layout')==runtime_sprite_streams.LAYOUT:return runtime_sprite_streams.preview(data,asset,selection)
     if asset.get('layout')==runtime_packed_tiles.LAYOUT:return runtime_packed_tiles.preview(data,asset,selection)
     if asset.get('layout')==iain_textures.LAYOUT:return iain_textures.preview(data,asset,selection)
