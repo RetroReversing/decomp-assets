@@ -164,3 +164,23 @@ def test_chunked_program_directory_pairs_wrapped_control_and_sequences():
     at = directory[b'bin/example/ingame.bin'][0]+18
     damaged[at:at+2] = bytes(2)
     assert not list(iguana_archive.directories(damaged))
+
+
+def test_partial_control_keeps_only_validated_sample_frames(monkeypatch):
+    image = bytearray(0x5000)
+    control, end, wave = 0x100, 0x3100, 0x4000
+    struct.pack_into('>I', image, control+4, 0x202020)
+    samples = [dict(relative_offset=i*9, size=9, encoded_size=9, codec='N64 VADPCM', predictors=1)
+               for i in range(9)]
+    image[wave+8*9] = 0x0f
+
+    def bank(image, offset, *, relocation_base, **kwargs):
+        if relocation_base != 0x202000:
+            raise audio.BankError('wrong relocation')
+        return dict(offset=offset, size=32, samples=samples)
+
+    monkeypatch.setattr(audio, 'bank', bank)
+    relocation, _, found = iguana_audio._partial_bank(image, control, control, end, wave, len(image), lambda: None)
+    assert relocation == 0x202000 and len(found) == 8
+    image[wave+7*9] = 0x0f
+    assert iguana_audio._partial_bank(image, control, control, end, wave, len(image), lambda: None) is None

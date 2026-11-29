@@ -35,6 +35,35 @@ def _bank(image, offset, start, end, wave, wave_end, check):
     return banks[0] if len(banks)==1 else None
 
 
+def _partial_bank(image, offset, start, end, wave, wave_end, check):
+    """Keep individually verified samples when other bank records use unknown books."""
+    if offset+8 > end:
+        return None
+    relative = offset-start
+    pointer = int.from_bytes(image[offset+4:offset+8], 'big')-relative
+    first = max(4096, (pointer-(end-offset)+4096)&~4095)
+    last = pointer&~4095
+    if last-first > audio.MAX_CONTROL:
+        return None
+    candidates = []
+    for base in range(first, last+1, 4096):
+        try:
+            info = audio.bank(image, offset, relocation_base=base+relative, control_end=end,
+                              sample_only=True, partial_samples=True, check=check)
+        except audio.BankError:
+            continue
+        samples = []
+        for sample in info['samples']:
+            check()
+            if (sample['relative_offset']+sample['size'] <= wave_end-wave
+                    and audio._fits(image, dict(offset=0, size=0, samples=[sample]), wave,
+                                    [audio.MAX_HEADER_CHECKS], check)):
+                samples.append(dict(sample, offset=wave+sample['relative_offset']))
+        if len({(item['offset'], item['size']) for item in samples}) >= 8:
+            candidates.append((base+relative, info, samples))
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def _banks(image, control, waves, *, check):
     start, end = control
     wave, wave_end = waves
@@ -44,13 +73,23 @@ def _banks(image, control, waves, *, check):
     for hit in re.compile(b'B1').finditer(image, start, end):
         check()
         offset = hit.start()
-        if (offset-start)%4 or not (verified := _bank(image,offset,start,end,wave,wave_end,check)):
+        if (offset-start)%4:
             continue
-        relocation, info = verified
-        samples = [dict(s,offset=wave+s['relative_offset']) for s in info['samples']]
+        verified = _bank(image,offset,start,end,wave,wave_end,check)
+        partial = None if verified else _partial_bank(image,offset,start,end,wave,wave_end,check)
+        if verified:
+            relocation, info = verified
+            samples = [dict(s,offset=wave+s['relative_offset']) for s in info['samples']]
+        elif partial:
+            relocation, info, samples = partial
+        else:
+            continue
         output.append(dict(offset=offset,size=info['size'],kind='audio',media='audio',audio_kind='sample bank',
-                           label='Iguana music wave bank',confidence='validated',reason=_BANK_REASON,
+                           label='Iguana music wave bank',confidence='validated',
+                           reason=(_BANK_REASON if not partial else
+                                   'The named files and every supported ADPCM frame agree; other records remain unsupported.'),
                            table_offset=wave, control_end=end, relocation=relocation, samples=samples,
+                           partial_control=bool(partial),
                            preview_settings=dict(format='auto',source='rom',offset=offset)))
     return output
 
@@ -187,11 +226,12 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
                 banks = [chunked]
             assets.extend(banks)
             members = [span for name, span in directory.items() if name.startswith(b'data/sound/') and name.endswith(b'.fsd')]
-            if len(banks) == 1 and len(members) == 1:
-                if banks[0].get('layout') == 'iguana-chunked-bank':
-                    catalog = _chunked_sequences(image, members[0], banks[0], check)
+            complete = [bank for bank in banks if not bank.get('partial_control')]
+            if len(complete) == 1 and len(members) == 1:
+                if complete[0].get('layout') == 'iguana-chunked-bank':
+                    catalog = _chunked_sequences(image, members[0], complete[0], check)
                 else:
-                    catalog = _sequences(image, *members[0], banks[0], check)
+                    catalog = _sequences(image, *members[0], complete[0], check)
                 if catalog:
                     assets.append(catalog)
         if (effects := directory.get(b'data/sound/sfx.ctl')) and (waves := directory.get(b'data/sound/sfx.tbl')):
