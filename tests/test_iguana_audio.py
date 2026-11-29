@@ -135,3 +135,32 @@ def test_chunked_sequences_use_decompressed_controls_and_wave_bank():
     result = preview(rom, sequence, {'sample': 0})
     assert result['details']['channels'] == 2 and result['details']['mixed_notes'] == 1
     assert any(wav(result)[1])
+
+
+def test_chunked_program_directory_pairs_wrapped_control_and_sequences():
+    from .test_packed_filesystems import chunked
+
+    image, _, base = fixture()
+    controls = bytearray(image[128:base])
+    for field in (4, 44, 80, 84, 128, 132, 136, 144, 148, 152, 272, 296):
+        value, = struct.unpack_from('>I', controls, field)
+        struct.pack_into('>I', controls, field, 0x202014+value)
+    for flag in (34, 67, 142, 158, 265, 289):
+        controls[flag] = 1
+    song = aligned(_sequence(bytes.fromhex('00 90 3c 60 18 00 ff 2f')))
+    group = struct.pack('>III', 1, 12, len(song)+12)+song
+    sound = struct.pack('>4I', 2, 16, 20, 20+len(group))+bytes(4)+group
+    members = [(b'bin/example/ingame.bin', aligned(chunked(b'program'))),
+               (b'data/sound/score.fsd', sound),
+               (b'data/sound/music.ctl', bytes(20)+controls),
+               (b'data/sound/music.tbl', image[base:])]
+    rom = archive(members).replace(bytes.fromhex('ffffffff6d616b65'), bytes.fromhex('ffffffff'), 1)
+    directory, = iguana_archive.directories(rom)
+    bank, sequence = iguana_audio.regions(rom)
+    assert bank['offset'] == directory[b'data/sound/music.ctl'][0]+20
+    assert sequence['layout'] == 'iguana-compact-midi'
+    assert wav(preview(rom, sequence, {}))[0] == 22050
+    damaged = bytearray(rom)
+    at = directory[b'bin/example/ingame.bin'][0]+18
+    damaged[at:at+2] = bytes(2)
+    assert not list(iguana_archive.directories(damaged))

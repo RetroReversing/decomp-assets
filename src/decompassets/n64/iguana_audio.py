@@ -186,13 +186,13 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
             if not banks and (chunked := _chunked_bank(image, control, waves, check)):
                 banks = [chunked]
             assets.extend(banks)
-            sequence = directory.get(b'data/sound/sfx.fsd')
-            if banks and banks[0].get('layout') != 'iguana-chunked-bank' and banks[0]['offset']==control[0] and sequence:
-                if catalog := _sequences(image,*sequence,banks[0],check):
-                    assets.append(catalog)
-            elif banks and banks[0].get('layout') == 'iguana-chunked-bank':
-                members = [span for name, span in directory.items() if name.startswith(b'data/sound/') and name.endswith(b'.fsd')]
-                if len(members) == 1 and (catalog := _chunked_sequences(image, members[0], banks[0], check)):
+            members = [span for name, span in directory.items() if name.startswith(b'data/sound/') and name.endswith(b'.fsd')]
+            if len(banks) == 1 and len(members) == 1:
+                if banks[0].get('layout') == 'iguana-chunked-bank':
+                    catalog = _chunked_sequences(image, members[0], banks[0], check)
+                else:
+                    catalog = _sequences(image, *members[0], banks[0], check)
+                if catalog:
                     assets.append(catalog)
         if (effects := directory.get(b'data/sound/sfx.ctl')) and (waves := directory.get(b'data/sound/sfx.tbl')):
             if chunked := _chunked_bank(image, effects, waves, check):
