@@ -300,6 +300,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         runtime_indexed_archive_textures,
         runtime_lzo_block_ci4,
         runtime_packed_tiles,
+        runtime_rnc_chunk_models,
         runtime_rnc_scl_textures,
         runtime_sprite_streams,
         runtime_yay_graphics,
@@ -312,6 +313,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             + runtime_lzo_block_ci4.regions(image, snapshots, check=check, progress=progress)
             + runtime_indexed_archive_textures.regions(image, snapshots, check=check, progress=progress)
             + runtime_packed_tiles.regions(image, snapshots, check=check, progress=progress)
+            + runtime_rnc_chunk_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_rnc_scl_textures.regions(image, snapshots, check=check, progress=progress)
             + runtime_sprite_streams.regions(image, snapshots, check=check, progress=progress)
             + runtime_yay_graphics.regions(image, snapshots, check=check, progress=progress)
