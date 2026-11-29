@@ -115,11 +115,19 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     # Raw streams have no signature. Only probe aligned boundaries after zero
     # padding; complete runtime pixel or vertex matches are required below.
     candidates += list(islice(_deflate_candidates(image,check),4096))
-    from . import runtime_deflate_models, runtime_edl_models, runtime_erz_models, runtime_zip_models
+    from . import (
+        runtime_burp_models,
+        runtime_deflate_models,
+        runtime_edl_models,
+        runtime_erz_models,
+        runtime_ring12_models,
+        runtime_zip_models,
+    )
     erz_batches = runtime_zip_models._batches(snapshots, check)
     erz_total = 0
     edl_observed = runtime_edl_models.observations(snapshots, check) if any(c[2] == 'edl' for c in candidates) else []
     model_observations = runtime_deflate_models.observations(snapshots, check)
+    ring_observations = runtime_burp_models.observations(snapshots, check) if any(c[2] == 'ring12' for c in candidates) else []
     observations = []
     groups_by_snapshot = []
     for ram in snapshots:
@@ -157,6 +165,15 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         if (len(data) < 64 or codec == 'mwo' and any(image[start+used:end])
                 or codec in ('table-lz', 'ring12') and end-start-used > 15):
             continue
+        if codec == 'ring12' and ring_observations:
+            meshes = runtime_ring12_models.meshes(data, ring_observations, check)
+            if meshes:
+                found.append(dict(offset=start, size=used, kind='3d model', media='model',
+                    layout=runtime_ring12_models.LAYOUT, label='Runtime-backed compressed meshes',
+                    confidence='validated', meshes=meshes, digest=hashlib.sha256(image[start:start+used]).hexdigest(),
+                    vertices=sum(m['vertices'] for m in meshes), triangles=sum(m['triangles'] for m in meshes),
+                    preview_settings=dict(source='rom', format='auto', offset=start),
+                    reason='A submitted graphics task loads matching vertices from this decoded resource; its triangle slots resolve.'))
         if codec == 'deflate' and model_observations:
             local_meshes = runtime_deflate_models.meshes(data, model_observations, check)
             if local_meshes:

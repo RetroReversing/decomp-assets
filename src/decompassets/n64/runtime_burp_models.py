@@ -60,9 +60,9 @@ def observations(snapshots, check=lambda: None):
             for step in range(65536):
                 if not step % 1024:
                     check()
-                if pc in visited or pc % 8 or not 0 <= pc <= len(ram)-8:
+                if (pc, tuple(stack), tuple(sorted(segments.items()))) in visited or pc % 8 or not 0 <= pc <= len(ram)-8:
                     break
-                visited.add(pc)
+                visited.add((pc, tuple(stack), tuple(sorted(segments.items()))))
                 word, pointer = struct.unpack_from('>II', ram, pc)
                 op = word >> 24
                 if op == 0xbc and word & 255 == 6 and not (word >> 8 & 0xffff) % 4:
