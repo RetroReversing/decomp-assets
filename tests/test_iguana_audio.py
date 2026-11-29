@@ -1,5 +1,7 @@
 import struct
 
+import pytest
+
 from decompassets.n64 import audio, dean_codec, iguana_archive, iguana_audio, preview, regions
 
 from .test_compact_midi import _sequence
@@ -184,3 +186,55 @@ def test_partial_control_keeps_only_validated_sample_frames(monkeypatch):
     assert relocation == 0x202000 and len(found) == 8
     image[wave+7*9] = 0x0f
     assert iguana_audio._partial_bank(image, control, control, end, wave, len(image), lambda: None) is None
+
+
+def test_mixed_bank_validates_dean_frame_and_previews_checked_program(monkeypatch):
+    import hashlib
+
+    from decompassets import formats
+
+    program = _image(padding=8, bias=0x100000)
+    packed = literal_block(program)
+    image = bytearray(0x5000)
+    control, end, wave = 0x100, 0x3100, 0x4000
+    struct.pack_into('>I', image, control+4, 0x202020)
+    samples = [dict(relative_offset=i*9, size=9, encoded_size=9, codec='N64 VADPCM', predictors=1)
+               for i in range(8)]
+    payload = bytes(12)+b'\x80\0'+bytes(2)
+    image[wave+80:wave+80+len(payload)] = payload
+    samples.append(dict(relative_offset=80, size=len(payload), codec='Acclaim DEAN', rate=11025,
+                        dean_codebooks=0, dean_frames=2, samples=128))
+
+    def bank(image, offset, *, relocation_base, **kwargs):
+        if relocation_base != 0x202000:
+            raise audio.BankError('wrong relocation')
+        return dict(offset=offset, size=32, samples=samples)
+
+    monkeypatch.setattr(audio, 'bank', bank)
+    _, books = dean_codec._tables(program, 0, linked_program=True)
+    dean = dict(anchor=0, books=books)
+    _, _, found = iguana_audio._partial_bank(image, control, control, end, wave, len(image), lambda: None, dean)
+    assert len(found) == 9 and found[-1]['codec'] == 'Acclaim DEAN'
+    samples[-1]['size'] = 4
+    assert len(iguana_audio._partial_bank(image, control, control, end, wave, len(image), lambda: None, dean)[2]) == 8
+    image.extend(packed)
+    asset = dict(layout='iguana-mixed-bank', offset=control, samples=found,
+                 dean_program=0x5000, dean_program_size=len(packed),
+                 dean_program_digest=hashlib.sha256(program).hexdigest(),
+                 preview_settings=dict(source='rom', format='auto', offset=control))
+    result = preview(image, asset, {'sample': 8})
+    assert result['details']['format'] == 'Acclaim DEAN' and any(wav(result)[1])
+    asset['dean_program_digest'] = 'changed'
+    with pytest.raises(formats.AssetError, match='codebooks changed'):
+        preview(image, asset, {'sample': 8})
+
+
+def test_dean_program_requires_checked_compressed_codebooks():
+    program = _image(padding=8, bias=0x100000)
+    packed = literal_block(program)
+    image = b'data'+packed
+    found = iguana_audio._dean_program(image, {b'last': (0, 4)}, lambda: None)
+    assert found['offset'] == 4 and found['anchor'] == 0
+    damaged = bytearray(image)
+    damaged[4+12] ^= 1
+    assert iguana_audio._dean_program(damaged, {b'last': (0, 4)}, lambda: None) is None

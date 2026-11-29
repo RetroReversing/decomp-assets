@@ -76,13 +76,19 @@ def _book_layout(image, anchor, padding, linked_program):
     if section + 4 * SECTION.size > len(image):
         return None
     sections = list(SECTION.iter_unpack(image[section:section + 4 * SECTION.size]))
-    if [(start, size) for _, start, size, _, _ in sections] != [(0, 16), (0, 35), (35, 89), (124, 132)]:
+    expected_sections = [(0, 16), (0, 35), (35, 89), (124, 132)]
+    if [(start, size) for _, start, size, _, _ in sections] == expected_sections:
+        pointers = [row[4] for row in sections]
+    elif ([(start, size) for start, size, _, _, _ in sections] == expected_sections
+          and all(row[2] == 0 for row in sections) and all(row[4] == 0 for row in sections[:3])):
+        pointers = [row[3] for row in sections]
+    else:
         return None
-    bias = sections[0][-1] - (descriptor + 3 * DESCRIPTOR.size)
+    bias = pointers[0] - (descriptor + 3 * DESCRIPTOR.size)
     if bias < (0 if linked_program else 0x70000000):
         return None
     books = []
-    for index, (_, _, _, _, pointer) in enumerate(sections):
+    for index, pointer in enumerate(pointers):
         expected = descriptor + ((index - 1) % 4) * DESCRIPTOR.size
         if pointer - bias != expected or not (book := _book(image, expected, bias)):
             return None

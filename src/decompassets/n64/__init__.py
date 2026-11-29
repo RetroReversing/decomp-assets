@@ -748,7 +748,7 @@ def preview(data, asset, selection):
     if asset.get('layout')=='uso-audio':return uso_audio.preview(data,asset,selection)
     if asset.get('layout')=='uso-polygon-models':return uso_models.preview(data,asset,selection)
     if asset.get('layout') == rnc_control_audio.LAYOUT:return rnc_control_audio.preview(data,asset,selection)
-    if asset.get('layout') in ('iguana-dean','iguana-compact-midi','iguana-chunked-bank','iguana-chunked-midi'):return iguana_audio.preview(data,asset,selection)
+    if asset.get('layout') in ('iguana-dean','iguana-compact-midi','iguana-chunked-bank','iguana-chunked-midi','iguana-mixed-bank'):return iguana_audio.preview(data,asset,selection)
     if asset.get('layout') == packed_model_tables.LAYOUT:return packed_model_tables.preview(data,asset,selection)
     if asset.get('layout') == rle_texture_tables.LAYOUT:return rle_texture_tables.preview(data,asset,selection)
     if asset.get('layout') == sdf2_music.LAYOUT:return sdf2_music.preview(data,asset,selection)

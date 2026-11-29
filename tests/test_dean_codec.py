@@ -92,3 +92,16 @@ def test_dean_rejects_invalid_codebook_pointer_and_truncated_frame():
     assert dean_codec.table_offset(bytes(damaged)) is None
     with pytest.raises(AssetError, match='ends inside a frame'):
         dean_codec.decode(image, 0, bytes(12), 1)
+
+
+def test_dean_codebooks_accept_alternate_section_records():
+    image = bytearray(_image(padding=8))
+    descriptor = len(dean_codec.BAND_SIGNATURE)+64*4+8
+    section = descriptor+4*dean_codec.DESCRIPTOR.size+4
+    for i in range(4):
+        _, start, size, reserved, pointer = dean_codec.SECTION.unpack_from(image, section+i*20)
+        dean_codec.SECTION.pack_into(image, section+i*20, start, size, reserved, pointer, 0)
+    assert dean_codec.table_offset(image) == 0
+    assert len(dean_codec.decode(image, 0, bytes(12)+b'\x80\0'+bytes(2), 1)) == 256
+    image[section+8] = 1
+    assert dean_codec.table_offset(image) is None
