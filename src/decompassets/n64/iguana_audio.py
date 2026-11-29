@@ -1,6 +1,7 @@
 """Audio resources paired by the Iguana cartridge directory."""
 
 import base64
+import hashlib
 import re
 import struct
 
@@ -52,6 +53,35 @@ def _banks(image, control, waves, *, check):
                            table_offset=wave, control_end=end, relocation=relocation, samples=samples,
                            preview_settings=dict(format='auto',source='rom',offset=offset)))
     return output
+
+
+def _chunked_bank(image, control, waves, check):
+    """Pair a complete decoded control graph with individually checked sample frames."""
+    start, end = control
+    wave, wave_end = waves
+    layout = rnc.chunked(image, start)
+    if not layout or layout['end'] > end or layout['size'] > audio.MAX_CONTROL:
+        return None
+    try:
+        raw = rnc.unpack_chunked(image, layout, check=check)
+        info = audio.bank(raw, 0, sample_only=True, partial_samples=True, check=check)
+    except (rnc.RncError, audio.BankError):
+        return None
+    samples = []
+    for sample in info['samples']:
+        check()
+        if (sample['relative_offset']+sample['size'] <= wave_end-wave
+                and audio._fits(image, dict(offset=0, size=0, samples=[sample]), wave,
+                                [audio.MAX_HEADER_CHECKS], check)):
+            samples.append(dict(sample, offset=wave+sample['relative_offset']))
+    if not samples:
+        return None
+    return dict(offset=start, size=end-start, kind='audio', media='audio', audio_kind='sample bank',
+                layout='iguana-chunked-bank', label='Compressed control sample bank', confidence='validated',
+                reason='The named control and wave files agree on bounded sample records and every supported frame.',
+                samples=samples, unsupported_samples=len(info['samples'])-len(samples),
+                control_end=end, control_digest=hashlib.sha256(raw).hexdigest(),
+                preview_settings=dict(format='auto', source='rom', offset=start))
 
 
 def _dean_rows(image, start, end, codebooks, check):
@@ -127,11 +157,16 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
         waves = directory.get(b'data/sound/music.tbl')
         if control and waves:
             banks = _banks(image,control,waves,check=check)
+            if not banks and (chunked := _chunked_bank(image, control, waves, check)):
+                banks = [chunked]
             assets.extend(banks)
             sequence = directory.get(b'data/sound/sfx.fsd')
-            if banks and banks[0]['offset']==control[0] and sequence:
+            if banks and banks[0].get('layout') != 'iguana-chunked-bank' and banks[0]['offset']==control[0] and sequence:
                 if catalog := _sequences(image,*sequence,banks[0],check):
                     assets.append(catalog)
+        if (effects := directory.get(b'data/sound/sfx.ctl')) and (waves := directory.get(b'data/sound/sfx.tbl')):
+            if chunked := _chunked_bank(image, effects, waves, check):
+                assets.append(chunked)
         if commentary := directory.get(b'data/sound/pbpsfx.bin'):
             book = dean_codec.table_offset(image)
             linked_program = book is None
@@ -155,6 +190,17 @@ def preview(image, asset, selection):
     index = formats.integer(selection.get('sample',0),'Sample',0,len(asset['samples'])-1)
     settings = dict(asset['preview_settings'],sample=index)
     selected = asset['samples'][index]
+    if asset['layout']=='iguana-chunked-bank':
+        layout = rnc.chunked(image, asset['offset'])
+        if not layout or layout['end'] > asset['control_end'] or layout['size'] > audio.MAX_CONTROL:
+            raise formats.AssetError('The compressed control bank changed. Rescan ROM Explorer.')
+        try:
+            controls = rnc.unpack_chunked(image, layout)
+        except rnc.RncError as exc:
+            raise formats.AssetError('The compressed control bank changed. Rescan ROM Explorer.') from exc
+        if hashlib.sha256(controls).hexdigest() != asset['control_digest']:
+            raise formats.AssetError('The compressed control bank changed. Rescan ROM Explorer.')
+        return audio.preview(image, asset, selection, book_image=controls)
     if asset['layout']=='iguana-dean':
         rate, frames, length = dean_audio.ROW.unpack_from(image, asset['offset'])
         if (selected['rate'],selected['size'],selected['samples']) != (rate,length,(frames-1)*dean_codec.BLOCK_SAMPLES):

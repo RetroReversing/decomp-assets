@@ -93,3 +93,25 @@ def test_packed_names_allow_aligned_payload_and_unpadded_last_clip():
     assets = iguana_audio.regions(image)
     assert len(assets)==2
     assert all(wav(preview(image, asset, {}))[0]==9450 for asset in assets)
+
+
+def test_chunked_control_banks_pair_with_named_waves_and_check_samples():
+    from .test_packed_filesystems import chunked
+
+    image, _, base = fixture()
+    controls = image[128:base]
+    rom = archive([(b'CODE.BIN', aligned(literal_block(b'code'))),
+                   (b'data/sound/music.ctl', aligned(chunked(controls))),
+                   (b'data/sound/music.tbl', image[base:]), (b'extra.bin', b'1234')])
+    rom = rom.replace(bytes.fromhex('ffffffff6d616b65'), bytes.fromhex('ffffffff00000000'), 1)
+    directory, = iguana_archive.directories(rom)
+    assert directory[b'data/sound/music.ctl'][0] < directory[b'data/sound/music.tbl'][0]
+    bank, = iguana_audio.regions(rom)
+    assert bank['layout'] == 'iguana-chunked-bank' and len(bank['samples']) == 2
+    assert wav(preview(rom, bank, {'sample': 1}))[0] == 22050
+    damaged = bytearray(rom)
+    damaged[bank['samples'][0]['offset']] = 15
+    partial, = iguana_audio.regions(damaged)
+    assert len(partial['samples']) == 1 and partial['unsupported_samples'] == 1
+    damaged[bank['offset']+18] = 0
+    assert not iguana_audio.regions(damaged)

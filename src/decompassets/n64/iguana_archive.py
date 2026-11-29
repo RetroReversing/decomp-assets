@@ -19,7 +19,7 @@ def _directory(image, start, *, aligned):
         if image[cursor:cursor+4] == _END:
             payload = cursor+4
             if aligned:
-                if image[payload:payload+4] != b'make':
+                if image[payload:payload+4] not in (b'make', bytes(4)):
                     return None
                 payload += 4
             elif image[payload:payload+4] != b'RNC\x01':
