@@ -5,6 +5,7 @@
 - runtime_packed_tiles.py: captured CI4 tiles in bounded byte-coded resources.
 - runtime_lsb_lz.py: captured CI4 tiles in bounded LSB-first LZ streams.
 - runtime_generated_lz_models.py: captured generated meshes backed by compressed position tables.
+- runtime_ring12_models.py: task-reached local meshes backed by ring-LZ resources.
 - runtime_lzo_block_ci4.py: captured CI4 textures in LZO resources after nibble and palette conversion.
 - runtime_sprite_streams.py: captured indexed sprites in bounded backwards-copy banks.
 - runtime_full_tiled.py: complete non-indexed images identified by captured tiled loads.
@@ -964,6 +965,8 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_lsb_lz.LAYOUT:return runtime_lsb_lz.preview(data,asset,selection)
     from . import runtime_generated_lz_models
     if asset.get('layout') == runtime_generated_lz_models.LAYOUT:return runtime_generated_lz_models.preview(data,asset,selection)
+    from . import runtime_ring12_models
+    if asset.get('layout') == runtime_ring12_models.LAYOUT:return runtime_ring12_models.preview(data,asset,selection)
     if asset.get('layout') == runtime_lzw_textures.LAYOUT:return runtime_lzw_textures.preview(data,asset,selection)
     if asset.get('layout') == runtime_variable_lz.LAYOUT:return runtime_variable_lz.preview(data,asset,selection)
     if asset.get('layout') == runtime_deflate_ci8.LAYOUT:return runtime_deflate_ci8.preview(data,asset,selection)
