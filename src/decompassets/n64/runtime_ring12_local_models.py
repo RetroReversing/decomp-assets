@@ -14,17 +14,17 @@ def _records(image, observed, count, stride, check, relocated=False):
     """Find complete matching records, allowing the observed relocated pointer."""
     size = count*stride
     matches = []
+    attempts = 0
     for alloc in (size, size+8):
         marker = (alloc//8).to_bytes(2, 'big')
         at = image.find(marker)
-        attempts = 0
         while at >= 0:
             check()
             if at % 8 == 0 and at+8 <= len(image) and image[at+4:at+8] == bytes(4):
                 packed = int.from_bytes(image[at+2:at+4], 'big')*8
                 if 0 < packed <= size*2+16 and at+8+packed <= len(image):
                     attempts += 1
-                    if attempts > 128:
+                    if attempts > 1024 or attempts*size > 16*1024*1024:
                         return []
                     raw = _decode(image[at+8:at+8+packed], size, check)
                     if raw is not None and (raw == observed if not relocated else all(
@@ -33,6 +33,26 @@ def _records(image, observed, count, stride, check, relocated=False):
                         matches.append((at, packed+8))
             at = image.find(marker, at+1)
     return matches
+
+
+
+def _indexed_relocation(image, observed, ram, record, count, check):
+    """Check each stored ID against its captured relocated table entry."""
+    offset, size = record
+    raw = _decode(image[offset+8:offset+size], count*24, check)
+    if raw is None:
+        return False
+    indices = set()
+    for i in range(count):
+        index = struct.unpack_from('>I', raw, i*24+8)[0]
+        pointer = struct.unpack_from('>I', observed, i*24+8)[0]
+        if not 0x80000000 <= pointer < 0xc0000000 or pointer % 4:
+            return False
+        pointer &= 0x1fffffff
+        if pointer+28 > len(ram) or struct.unpack_from('>I', ram, pointer+24)[0] != index:
+            return False
+        indices.add(index)
+    return len(indices) >= 2
 
 
 def _parts(vertices, polygons):
@@ -82,6 +102,11 @@ def regions(image, snapshots, *, check=lambda: None):
                 continue
             vr = _records(image, verts, vertices, 8, check)
             pr = _records(image, polys, faces, 24, check, relocated=True)
+            if len(pr) > 1:
+                # Some records share geometry but carry different resource IDs.
+                # Use the captured index-to-pointer mapping only when it selects
+                # one complete record; otherwise preserve the ambiguity.
+                pr = [record for record in pr if _indexed_relocation(image, polys, ram, record, faces, check)]
             if len(vr) != 1 or len(pr) != 1:
                 continue
             vo, vs = vr[0]; po, ps = pr[0]

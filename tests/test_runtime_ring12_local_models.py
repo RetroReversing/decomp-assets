@@ -80,3 +80,48 @@ def test_forged_resource_bounds_and_pointer_changes():
     # Pointer relocation is permitted; changing any other polygon byte is not.
     ram[0x400+12] ^= 1
     assert models.regions(bytes(image), [bytes(ram)]) == []
+
+
+def test_indexed_relocation_selects_only_the_consistent_polygon_record():
+    image, ram = _sample()
+    polygons = bytearray(ram[0x400:0x400+240])
+    for i in range(10):
+        index = 5+i%2
+        struct.pack_into('>I', polygons, i*24+8, index)
+        struct.pack_into('>I', ram, 0x400+i*24+8, 0x80000600+index*28)
+        struct.pack_into('>I', ram, 0x600+index*28+24, index)
+    correct = _record(polygons)
+    image[0x400:0x400+len(correct)] = correct
+    struct.pack_into('>I', polygons, 24+8, 7)
+    wrong = _record(polygons)
+    image[0x800:0x800+len(wrong)] = wrong
+    assets = models.regions(bytes(image), [bytes(ram)])
+    assert len(assets) == 1
+    assert assets[0]['polygon_offset'] == 0x400
+    assert models.preview(bytes(image), assets[0], {})['triangles'] == 10
+    # Two indistinguishable consistent records remain ambiguous.
+    image[0x800:0x800+len(correct)] = correct
+    assert models.regions(bytes(image), [bytes(ram)]) == []
+
+
+def test_many_header_collisions_do_not_hide_a_later_record():
+    observed = bytes(range(80))
+    collision = struct.pack('>HHI', 10, 1, 0)+bytes(8)
+    correct = _record(observed)
+    image = collision*140+correct
+    assert models._records(image, observed, 10, 8, lambda: None) == [(len(collision)*140, len(correct))]
+
+
+def test_containing_record_validates_complete_payload_and_bounds():
+    from decompassets.n64.runtime_ring12_indexed import containing_record
+
+    raw = bytes(range(80))
+    record = _record(raw)
+    image = bytes(32)+record+bytes(32)
+    assert containing_record(image, 42) == (40, 32+len(record), raw)
+    assert containing_record(image, 39) is None
+    changed = bytearray(image)
+    changed[32+len(record)-1] = 1
+    assert containing_record(bytes(changed), 42) is None
+    with pytest.raises(InterruptedError):
+        containing_record(image, 42, check=lambda: (_ for _ in ()).throw(InterruptedError()))

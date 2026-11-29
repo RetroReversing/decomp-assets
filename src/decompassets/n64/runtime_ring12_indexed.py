@@ -47,6 +47,40 @@ def _decode(source, count, check):
     return None
 
 
+
+def containing_record(image, offset, *, check=lambda: None):
+    """Find a unique fully decoded size-prefixed record containing a byte offset.
+
+    Return the encoded payload span and its decoded bytes. Limits keep malformed
+    files from forcing unbounded work when a caller examines a possible pointer.
+    """
+    if not 0 <= offset < len(image):
+        return None
+    found = []
+    attempts = total = 0
+    start = max(0, offset-0x80000) & ~7
+    for at in range(start, offset+1, 8):
+        if at % 0x4000 == 0:
+            check()
+        if at+8 > len(image) or image[at+4:at+8] != bytes(4):
+            continue
+        output = int.from_bytes(image[at:at+2], 'big')*8
+        size = int.from_bytes(image[at+2:at+4], 'big')*8
+        if (not 16 <= output <= 524280 or not 0 < size <= output*2+16
+                or not at+8 <= offset < at+8+size <= len(image)):
+            continue
+        attempts += 1
+        total += output*2
+        if attempts > 512 or total > 16*1024*1024:
+            return None
+        decoded = next((raw for n in (output, output-8)
+                        if (raw := _decode(image[at+8:at+8+size], n, check)) is not None), None)
+        if decoded is not None:
+            found.append((at+8, at+8+size, decoded))
+            if len(found) > 1:
+                return None
+    return found[0] if found else None
+
 def regions(image, snapshots, *, check=lambda: None):
     """Match complete captured pixels and their TLUT to cartridge records."""
     found = {}
