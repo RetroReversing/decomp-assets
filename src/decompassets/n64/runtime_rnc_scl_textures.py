@@ -1,4 +1,4 @@
-"""Task-reached indexed textures inside a chunked RNC file directory."""
+"""Task-reached indexed textures inside bounded chunked RNC resources."""
 import hashlib
 import re
 import struct
@@ -115,7 +115,10 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         if not layout:
             continue
         try:
-            if layout['size'] < 32 or rnc.unpack_chunked(image, layout, 0, 32, check=check)[:4] != b'SCL\0':
+            if layout['size'] < 32:
+                continue
+            header = rnc.unpack_chunked(image, layout, 0, 4, check=check)
+            if header != b'SCL\0' and layout['size'] > 4 * 1024 * 1024:
                 continue
             expanded += layout['size']
             if expanded > _MAX_EXPANDED:
@@ -123,21 +126,28 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             raw = rnc.unpack_chunked(image, layout, check=check)
         except rnc.RncError:
             continue
-        directory = files(raw)
-        if not directory:
+        directory = files(raw) if raw[:4] == b'SCL\0' else None
+        if directory == []:
             continue
         for (width, height, digest, palette), pixels in observed.items():
             check()
             pixel = raw.find(pixels)
             if pixel < 0 or raw.find(pixels, pixel+1) >= 0:
                 continue
-            owner = next(((lo, hi) for lo, hi in directory if lo <= pixel and pixel+len(pixels) <= hi), None)
-            if not owner:
-                continue
-            lo, hi = owner
-            pal = raw.find(palette, lo, hi)
-            if pal < 0 or raw.find(palette, pal+1, hi) >= 0:
-                continue
+            if directory is None:
+                # Unnamed resources must contain the entire observed palette
+                # immediately before the pixels, with one unambiguous match.
+                pal = pixel-32
+                if pal < 0 or raw[pal:pixel] != palette or raw.find(palette) != pal or raw.find(palette, pal+1) >= 0:
+                    continue
+            else:
+                owner = next(((lo, hi) for lo, hi in directory if lo <= pixel and pixel+len(pixels) <= hi), None)
+                if not owner:
+                    continue
+                lo, hi = owner
+                pal = raw.find(palette, lo, hi)
+                if pal < 0 or raw.find(palette, pal+1, hi) >= 0:
+                    continue
             chunk = pixel//rnc.CHUNK_BYTES
             at, packed = layout['chunks'][chunk]
             key = at
@@ -146,7 +156,9 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                     kind='image', media='image', layout=LAYOUT, confidence='validated',
                     label='Runtime-backed RNC textures', textures=[], frames=1, palettes=1,
                     preview_settings=dict(source='rom', format='auto', offset=at),
-                    reason='Task-reached pixels and palette match a unique file in a bounded chunked RNC directory.')
+                    reason=('Task-reached pixels and their preceding palette match one bounded chunked RNC resource.'
+                            if directory is None else
+                            'Task-reached pixels and palette match a unique file in a bounded chunked RNC directory.'))
             grouped[key]['textures'].append(dict(width=width, height=height, pixel=pixel, palette_offset=pal,
                 digest=hashlib.sha256(pixels+palette).hexdigest(), frames=1, palettes=1,
                 levels=[dict(width=width, height=height, offset=0)],
