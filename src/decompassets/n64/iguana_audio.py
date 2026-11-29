@@ -80,7 +80,7 @@ def _chunked_bank(image, control, waves, check):
                 layout='iguana-chunked-bank', label='Compressed control sample bank', confidence='validated',
                 reason='The named control and wave files agree on bounded sample records and every supported frame.',
                 samples=samples, unsupported_samples=len(info['samples'])-len(samples),
-                control_end=end, control_digest=hashlib.sha256(raw).hexdigest(),
+                control_end=end, table_offset=wave, control_digest=hashlib.sha256(raw).hexdigest(),
                 preview_settings=dict(format='auto', source='rom', offset=start))
 
 
@@ -150,6 +150,32 @@ def _sequences(image, start, end, bank, check):
                 preview_settings=dict(format='auto',source='rom',offset=at))
 
 
+def _chunked_sequences(image, member, bank, check):
+    start, end = member
+    layout = rnc.chunked(image, start)
+    if not layout or layout['end'] > end or layout['size'] > 4 * 1024 * 1024 or bank['unsupported_samples']:
+        return None
+    try:
+        raw = rnc.unpack_chunked(image, layout, check=check)
+        controls_layout = rnc.chunked(image, bank['offset'])
+        if not controls_layout or controls_layout['end'] > bank['control_end']:
+            return None
+        controls = rnc.unpack_chunked(image, controls_layout, check=check)
+        audio.bank(controls, 0, check=check)
+    except (rnc.RncError, audio.BankError):
+        return None
+    dummy = dict(offset=bank['offset'], control_end=bank['control_end'],
+                 table_offset=bank['table_offset'], relocation=0)
+    sequence = _sequences(raw, 0, len(raw), dummy, check)
+    if not sequence:
+        return None
+    sequence.update(offset=start, size=end-start, layout='iguana-chunked-midi',
+                    sequence_digest=hashlib.sha256(raw).hexdigest(),
+                    control_digest=bank['control_digest'],
+                    preview_settings=dict(format='auto', source='rom', offset=start))
+    return sequence
+
+
 def regions(image, *, check=lambda:None, progress=lambda _:None):
     assets = []
     for directory in iguana_archive.directories(image,check=check):
@@ -163,6 +189,10 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
             sequence = directory.get(b'data/sound/sfx.fsd')
             if banks and banks[0].get('layout') != 'iguana-chunked-bank' and banks[0]['offset']==control[0] and sequence:
                 if catalog := _sequences(image,*sequence,banks[0],check):
+                    assets.append(catalog)
+            elif banks and banks[0].get('layout') == 'iguana-chunked-bank':
+                members = [span for name, span in directory.items() if name.startswith(b'data/sound/') and name.endswith(b'.fsd')]
+                if len(members) == 1 and (catalog := _chunked_sequences(image, members[0], banks[0], check)):
                     assets.append(catalog)
         if (effects := directory.get(b'data/sound/sfx.ctl')) and (waves := directory.get(b'data/sound/sfx.tbl')):
             if chunked := _chunked_bank(image, effects, waves, check):
@@ -190,6 +220,34 @@ def preview(image, asset, selection):
     index = formats.integer(selection.get('sample',0),'Sample',0,len(asset['samples'])-1)
     settings = dict(asset['preview_settings'],sample=index)
     selected = asset['samples'][index]
+    if asset['layout']=='iguana-chunked-midi':
+        sequence_layout = rnc.chunked(image, asset['offset'])
+        control_layout = rnc.chunked(image, asset['control'])
+        if (not sequence_layout or sequence_layout['end'] > asset['offset']+asset['size']
+                or sequence_layout['size'] > 4*1024*1024 or not control_layout
+                or control_layout['end'] > asset['control_end'] or control_layout['size'] > audio.MAX_CONTROL):
+            raise formats.AssetError('The compressed music resources changed. Rescan ROM Explorer.')
+        try:
+            sequences = rnc.unpack_chunked(image, sequence_layout)
+            controls = rnc.unpack_chunked(image, control_layout)
+            if (hashlib.sha256(sequences).hexdigest() != asset['sequence_digest']
+                    or hashlib.sha256(controls).hexdigest() != asset['control_digest']):
+                raise ValueError
+            bank = audio.bank(controls, 0)
+            start = selected['offset']
+            score = compact_midi.sequence(sequences[start:start+selected['size']])
+            if score is None:
+                raise ValueError
+        except (rnc.RncError, audio.BankError, ValueError) as exc:
+            raise formats.AssetError('The compressed music resources changed. Rescan ROM Explorer.') from exc
+        division, events = score
+        pcm, stats = compact_midi_render.render(image, asset['table_offset'], division, events,
+            uv_sequences.note_voices(events, bank['programs']), book_image=controls)
+        wav, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2, rate=compact_midi_render.RATE, length=len(pcm)))
+        details.update(stats, format='Nintendo compact MIDI', sample=index,
+                       note='Single-pass sample-backed preview. Envelopes and bends during held notes can differ.')
+        return dict(media='audio', mime='audio/wav', details=details, settings=settings,
+                    data_url='data:audio/wav;base64,'+base64.b64encode(wav).decode('ascii'))
     if asset['layout']=='iguana-chunked-bank':
         layout = rnc.chunked(image, asset['offset'])
         if not layout or layout['end'] > asset['control_end'] or layout['size'] > audio.MAX_CONTROL:

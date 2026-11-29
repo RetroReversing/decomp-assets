@@ -115,3 +115,23 @@ def test_chunked_control_banks_pair_with_named_waves_and_check_samples():
     assert len(partial['samples']) == 1 and partial['unsupported_samples'] == 1
     damaged[bank['offset']+18] = 0
     assert not iguana_audio.regions(damaged)
+
+
+def test_chunked_sequences_use_decompressed_controls_and_wave_bank():
+    from .test_packed_filesystems import chunked
+
+    image, _, base = fixture()
+    song = aligned(_sequence(bytes.fromhex('00 90 3c 60 18 00 ff 2f')))
+    group = struct.pack('>III', 1, 12, len(song)+12)+song
+    sound = struct.pack('>4I', 2, 16, 20, 20+len(group))+bytes(4)+group
+    rom = archive([(b'CODE.BIN', aligned(literal_block(b'code'))),
+                   (b'data/sound/score.fsd', aligned(chunked(sound))),
+                   (b'data/sound/music.ctl', aligned(chunked(image[128:base]))),
+                   (b'data/sound/music.tbl', image[base:])])
+    rom = rom.replace(bytes.fromhex('ffffffff6d616b65'), bytes.fromhex('ffffffff00000000'), 1)
+    bank, sequence = iguana_audio.regions(rom)
+    assert bank['layout'] == 'iguana-chunked-bank'
+    assert sequence['layout'] == 'iguana-chunked-midi' and len(sequence['samples']) == 1
+    result = preview(rom, sequence, {'sample': 0})
+    assert result['details']['channels'] == 2 and result['details']['mixed_notes'] == 1
+    assert any(wav(result)[1])
