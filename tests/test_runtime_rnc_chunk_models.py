@@ -23,3 +23,9 @@ def test_geometry_requires_full_vertex_records_and_checks_resource(monkeypatch):
     assert not models.regions(image, [b'ram'])
     with pytest.raises(formats.AssetError):
         models.preview(image, found[0], {})
+
+
+def test_large_resource_search_matches_unaligned_complete_records():
+    vertices = {bytes([i]) * 16 for i in range(1, 65)}
+    raw = b'\xff' * 17 + b'\x09' * 16 + b'\xff' * 32000 + b'\x2a' * 16
+    assert models._present_vertices(raw, vertices, lambda: None) == {b'\x09' * 16, b'\x2a' * 16}

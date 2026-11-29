@@ -23,10 +23,29 @@ def observations(snapshots, check=lambda: None):
     return groups[:256]
 
 
+def _present_vertices(raw, wanted, check):
+    """Find exact records in one pass when repeated whole-resource searches are costly."""
+    if len(raw) * len(wanted) < 2_000_000:
+        return {vertex for vertex in wanted if raw.find(vertex) >= 0}
+    prefixes = {vertex[:2] for vertex in wanted}
+    found = set()
+    for at in range(max(0, len(raw)-15)):
+        if not at % 65536:
+            check()
+        if raw[at:at+2] in prefixes:
+            vertex = raw[at:at+16]
+            if vertex in wanted:
+                found.add(vertex)
+                if len(found) == len(wanted):
+                    break
+    return found
+
+
 def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     groups = observations(snapshots, check)
     if not groups:
         return []
+    wanted = {vertex for group in groups for face in group for vertex in face}
     result, expanded = [], 0
     for match in re.finditer(rb'RNC\x81', image):
         check()
@@ -40,14 +59,12 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             raw = rnc.unpack_chunked(image, layout, check=check)
         except rnc.RncError:
             continue
-        meshes, seen, present = [], set(), {}
+        meshes, seen = [], set()
+        present = _present_vertices(raw, wanted, check)
         for group in groups:
             vertices, faces, indices = [], [], {}
             for face in group:
-                for vertex in face:
-                    if vertex not in present:
-                        present[vertex] = raw.find(vertex) >= 0
-                if not all(present[vertex] for vertex in face):
+                if not all(vertex in present for vertex in face):
                     continue
                 face_indices = []
                 for vertex in face:
