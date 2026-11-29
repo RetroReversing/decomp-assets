@@ -4,6 +4,7 @@
 - constructed_resource_textures.py: indexed packed textures identified by loader and drawing code.
 - runtime_packed_tiles.py: captured CI4 tiles in bounded byte-coded resources.
 - runtime_lsb_lz.py: captured CI4 tiles in bounded LSB-first LZ streams.
+- runtime_ring12_indexed.py: captured CI4 and CI8 textures in bounded ring-LZ records.
 - runtime_generated_lz_models.py: captured generated meshes backed by compressed position tables.
 - runtime_ring12_models.py: task-reached local meshes backed by ring-LZ resources.
 - runtime_lzo_block_ci4.py: captured CI4 textures in LZO resources after nibble and palette conversion.
@@ -966,6 +967,8 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_variable_lz_models.LAYOUT:return runtime_variable_lz_models.preview(data,asset,selection)
     from . import runtime_lsb_lz
     if asset.get('layout') == runtime_lsb_lz.LAYOUT:return runtime_lsb_lz.preview(data,asset,selection)
+    from . import runtime_ring12_indexed
+    if asset.get('layout') == runtime_ring12_indexed.LAYOUT:return runtime_ring12_indexed.preview(data,asset,selection)
     from . import runtime_generated_lz_models
     if asset.get('layout') == runtime_generated_lz_models.LAYOUT:return runtime_generated_lz_models.preview(data,asset,selection)
     from . import runtime_ring12_models
