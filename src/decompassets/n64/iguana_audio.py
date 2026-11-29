@@ -35,7 +35,7 @@ def _bank(image, offset, start, end, wave, wave_end, check):
     return banks[0] if len(banks)==1 else None
 
 
-def _partial_bank(image, offset, start, end, wave, wave_end, check):
+def _partial_bank(image, offset, start, end, wave, wave_end, check, dean=None):
     """Keep individually verified samples when other bank records use unknown books."""
     if offset+8 > end:
         return None
@@ -49,22 +49,35 @@ def _partial_bank(image, offset, start, end, wave, wave_end, check):
     for base in range(first, last+1, 4096):
         try:
             info = audio.bank(image, offset, relocation_base=base+relative, control_end=end,
-                              sample_only=True, partial_samples=True, check=check)
+                              sample_only=True, partial_samples=True,
+                              dean_codebooks=dean['anchor'] if dean else None, check=check)
         except audio.BankError:
             continue
         samples = []
         for sample in info['samples']:
             check()
-            if (sample['relative_offset']+sample['size'] <= wave_end-wave
-                    and audio._fits(image, dict(offset=0, size=0, samples=[sample]), wave,
-                                    [audio.MAX_HEADER_CHECKS], check)):
-                samples.append(dict(sample, offset=wave+sample['relative_offset']))
+            if sample['relative_offset']+sample['size'] > wave_end-wave:
+                continue
+            if sample['codec'] == 'Acclaim DEAN':
+                start_at = wave+sample['relative_offset']
+                try:
+                    payload = image[start_at:start_at+sample['size']]
+                    bits = dean_codec._Bits(payload[:max(0, len(payload)//2*2-2)])
+                    for _ in dean_codec.BANDS:
+                        bits.read(6)
+                    dean_codec._coefficients(bits, dean['books'], 1, 256)
+                except formats.AssetError:
+                    continue
+            elif not audio._fits(image, dict(offset=0, size=0, samples=[sample]), wave,
+                                 [audio.MAX_HEADER_CHECKS], check):
+                continue
+            samples.append(dict(sample, offset=wave+sample['relative_offset']))
         if len({(item['offset'], item['size']) for item in samples}) >= 8:
             candidates.append((base+relative, info, samples))
     return candidates[0] if len(candidates) == 1 else None
 
 
-def _banks(image, control, waves, *, check):
+def _banks(image, control, waves, *, check, dean=None):
     start, end = control
     wave, wave_end = waves
     if not 8 <= end-start <= audio.MAX_CONTROL:
@@ -76,7 +89,7 @@ def _banks(image, control, waves, *, check):
         if (offset-start)%4:
             continue
         verified = _bank(image,offset,start,end,wave,wave_end,check)
-        partial = None if verified else _partial_bank(image,offset,start,end,wave,wave_end,check)
+        partial = None if verified else _partial_bank(image,offset,start,end,wave,wave_end,check,dean)
         if verified:
             relocation, info = verified
             samples = [dict(s,offset=wave+s['relative_offset']) for s in info['samples']]
@@ -84,13 +97,19 @@ def _banks(image, control, waves, *, check):
             relocation, info, samples = partial
         else:
             continue
-        output.append(dict(offset=offset,size=info['size'],kind='audio',media='audio',audio_kind='sample bank',
-                           label='Iguana music wave bank',confidence='validated',
-                           reason=(_BANK_REASON if not partial else
-                                   'The named files and every supported ADPCM frame agree; other records remain unsupported.'),
-                           table_offset=wave, control_end=end, relocation=relocation, samples=samples,
-                           partial_control=bool(partial),
-                           preview_settings=dict(format='auto',source='rom',offset=offset)))
+        mixed = bool(dean and any(sample['codec'] == 'Acclaim DEAN' for sample in samples))
+        item = dict(offset=offset,size=info['size'],kind='audio',media='audio',audio_kind='sample bank',
+                    label='Iguana music wave bank',confidence='validated',
+                    reason=(_BANK_REASON if not partial else
+                            'Named files and verified sample records agree; other records remain unsupported.'),
+                    table_offset=wave, control_end=end, relocation=relocation, samples=samples,
+                    partial_control=bool(partial),
+                    preview_settings=dict(format='auto',source='rom',offset=offset))
+        if mixed:
+            item.update(layout='iguana-mixed-bank', dean_program=dean['offset'],
+                        dean_program_size=dean['packed'], dean_program_digest=dean['digest'])
+            item['reason'] += ' DEAN clips have their first frame checked; playback validates the rest.'
+        output.append(item)
     return output
 
 
@@ -215,13 +234,33 @@ def _chunked_sequences(image, member, bank, check):
     return sequence
 
 
+def _dean_program(image, directory, check):
+    """Verify codebooks in a checksum-checked program following the directory's members."""
+    if not directory:
+        return None
+    at = max(end for _, end in directory.values())
+    if image[at:at+4] != b'RNC\x01':
+        return None
+    check()
+    try:
+        program, packed = rnc.unpack_at(image, at, max_output=4*1024*1024, max_packed=4*1024*1024)
+    except rnc.RncError:
+        return None
+    anchor = dean_codec.table_offset(program, linked_program=True)
+    if anchor is None:
+        return None
+    _, books = dean_codec._tables(program, anchor, linked_program=True)
+    return dict(offset=at, packed=packed, anchor=anchor, books=books, digest=hashlib.sha256(program).hexdigest())
+
+
 def regions(image, *, check=lambda:None, progress=lambda _:None):
     assets = []
     for directory in iguana_archive.directories(image,check=check):
+        dean = _dean_program(image, directory, check)
         control = directory.get(b'data/sound/music.ctl')
         waves = directory.get(b'data/sound/music.tbl')
         if control and waves:
-            banks = _banks(image,control,waves,check=check)
+            banks = _banks(image,control,waves,check=check,dean=dean)
             if not banks and (chunked := _chunked_bank(image, control, waves, check)):
                 banks = [chunked]
             assets.extend(banks)
@@ -260,6 +299,21 @@ def preview(image, asset, selection):
     index = formats.integer(selection.get('sample',0),'Sample',0,len(asset['samples'])-1)
     settings = dict(asset['preview_settings'],sample=index)
     selected = asset['samples'][index]
+    if asset['layout']=='iguana-mixed-bank':
+        if selected['codec'] != 'Acclaim DEAN':
+            return audio.preview(image, asset, selection)
+        try:
+            program, packed = rnc.unpack_at(image, asset['dean_program'], max_output=4*1024*1024,
+                                            max_packed=4*1024*1024)
+        except rnc.RncError as exc:
+            raise formats.AssetError('The compressed audio codebooks changed. Rescan ROM Explorer.') from exc
+        if packed != asset['dean_program_size'] or hashlib.sha256(program).hexdigest() != asset['dean_program_digest']:
+            raise formats.AssetError('The compressed audio codebooks changed. Rescan ROM Explorer.')
+        start = selected['offset']
+        if not 0 <= start < start+selected['size'] <= len(image):
+            raise formats.AssetError('The compressed audio clip changed. Rescan ROM Explorer.')
+        return dean_audio.render_clip(program, selected['dean_codebooks'], image[start:start+selected['size']],
+                                      selected['rate'], selected['dean_frames'], settings, linked_program=True)
     if asset['layout']=='iguana-chunked-midi':
         sequence_layout = rnc.chunked(image, asset['offset'])
         control_layout = rnc.chunked(image, asset['control'])
