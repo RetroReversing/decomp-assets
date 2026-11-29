@@ -7,19 +7,20 @@ from functools import lru_cache
 from .. import rnc
 
 _START = re.compile(rb'CODE\.BIN\x00')
+_CHUNKED_START = re.compile(rb'bin/[A-Za-z0-9_./-]{1,96}/ingame\.bin\x00', re.I)
 _END = bytes.fromhex('ffffffff')
 _NAME = re.compile(rb'[!-~]{1,120}\x00')
 _MAX_MEMBERS = 1024
 
 
-def _directory(image, start, *, aligned):
+def _directory(image, start, *, aligned, chunked=False):
     cursor = start
     members = []
     for _ in range(_MAX_MEMBERS):
         if image[cursor:cursor+4] == _END:
             payload = cursor+4
-            if aligned:
-                if image[payload:payload+4] != b'make':
+            if aligned and not chunked:
+                if image[payload:payload+4] not in (b'make', bytes(4)):
                     return None
                 payload += 4
             elif image[payload:payload+4] != b'RNC\x01':
@@ -39,11 +40,19 @@ def _directory(image, start, *, aligned):
         cursor = next_entry
     else:
         return None
-    if len(members)<4 or image[payload:payload+4] != b'RNC\x01' or payload+18>len(image):
+    if len(members)<4 or payload+18>len(image):
         return None
-    packed, = struct.unpack_from('>I', image, payload+8)
-    if members[0] != (b'code.bin',(packed+21)&~3):
-        return None
+    if chunked:
+        layout = rnc.chunked(image, payload)
+        if (not layout or not members[0][0].startswith(b'bin/')
+                or not members[0][0].endswith(b'/ingame.bin') or layout['end'] > payload+members[0][1]):
+            return None
+    else:
+        if image[payload:payload+4] != b'RNC\x01':
+            return None
+        packed, = struct.unpack_from('>I', image, payload+8)
+        if members[0] != (b'code.bin',(packed+21)&~3):
+            return None
     files = {}
     ambiguous = set()
     for name, size in members:
@@ -62,6 +71,13 @@ def directories(image, *, check=lambda:None):
         start = hit.start()-4
         if start>=0 and not start%4:
             result = _directory(image,start,aligned=True) or _directory(image,start,aligned=False)
+            if result:
+                yield result
+    for hit in _CHUNKED_START.finditer(image):
+        check()
+        start = hit.start()-4
+        if start>=0 and not start%4:
+            result = _directory(image, start, aligned=True, chunked=True)
             if result:
                 yield result
 

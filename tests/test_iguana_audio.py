@@ -93,3 +93,94 @@ def test_packed_names_allow_aligned_payload_and_unpadded_last_clip():
     assets = iguana_audio.regions(image)
     assert len(assets)==2
     assert all(wav(preview(image, asset, {}))[0]==9450 for asset in assets)
+
+
+def test_chunked_control_banks_pair_with_named_waves_and_check_samples():
+    from .test_packed_filesystems import chunked
+
+    image, _, base = fixture()
+    controls = image[128:base]
+    rom = archive([(b'CODE.BIN', aligned(literal_block(b'code'))),
+                   (b'data/sound/music.ctl', aligned(chunked(controls))),
+                   (b'data/sound/music.tbl', image[base:]), (b'extra.bin', b'1234')])
+    rom = rom.replace(bytes.fromhex('ffffffff6d616b65'), bytes.fromhex('ffffffff00000000'), 1)
+    directory, = iguana_archive.directories(rom)
+    assert directory[b'data/sound/music.ctl'][0] < directory[b'data/sound/music.tbl'][0]
+    bank, = iguana_audio.regions(rom)
+    assert bank['layout'] == 'iguana-chunked-bank' and len(bank['samples']) == 2
+    assert wav(preview(rom, bank, {'sample': 1}))[0] == 22050
+    damaged = bytearray(rom)
+    damaged[bank['samples'][0]['offset']] = 15
+    partial, = iguana_audio.regions(damaged)
+    assert len(partial['samples']) == 1 and partial['unsupported_samples'] == 1
+    damaged[bank['offset']+18] = 0
+    assert not iguana_audio.regions(damaged)
+
+
+def test_chunked_sequences_use_decompressed_controls_and_wave_bank():
+    from .test_packed_filesystems import chunked
+
+    image, _, base = fixture()
+    song = aligned(_sequence(bytes.fromhex('00 90 3c 60 18 00 ff 2f')))
+    group = struct.pack('>III', 1, 12, len(song)+12)+song
+    sound = struct.pack('>4I', 2, 16, 20, 20+len(group))+bytes(4)+group
+    rom = archive([(b'CODE.BIN', aligned(literal_block(b'code'))),
+                   (b'data/sound/score.fsd', aligned(chunked(sound))),
+                   (b'data/sound/music.ctl', aligned(chunked(image[128:base]))),
+                   (b'data/sound/music.tbl', image[base:])])
+    rom = rom.replace(bytes.fromhex('ffffffff6d616b65'), bytes.fromhex('ffffffff00000000'), 1)
+    bank, sequence = iguana_audio.regions(rom)
+    assert bank['layout'] == 'iguana-chunked-bank'
+    assert sequence['layout'] == 'iguana-chunked-midi' and len(sequence['samples']) == 1
+    result = preview(rom, sequence, {'sample': 0})
+    assert result['details']['channels'] == 2 and result['details']['mixed_notes'] == 1
+    assert any(wav(result)[1])
+
+
+def test_chunked_program_directory_pairs_wrapped_control_and_sequences():
+    from .test_packed_filesystems import chunked
+
+    image, _, base = fixture()
+    controls = bytearray(image[128:base])
+    for field in (4, 44, 80, 84, 128, 132, 136, 144, 148, 152, 272, 296):
+        value, = struct.unpack_from('>I', controls, field)
+        struct.pack_into('>I', controls, field, 0x202014+value)
+    for flag in (34, 67, 142, 158, 265, 289):
+        controls[flag] = 1
+    song = aligned(_sequence(bytes.fromhex('00 90 3c 60 18 00 ff 2f')))
+    group = struct.pack('>III', 1, 12, len(song)+12)+song
+    sound = struct.pack('>4I', 2, 16, 20, 20+len(group))+bytes(4)+group
+    members = [(b'bin/example/ingame.bin', aligned(chunked(b'program'))),
+               (b'data/sound/score.fsd', sound),
+               (b'data/sound/music.ctl', bytes(20)+controls),
+               (b'data/sound/music.tbl', image[base:])]
+    rom = archive(members).replace(bytes.fromhex('ffffffff6d616b65'), bytes.fromhex('ffffffff'), 1)
+    directory, = iguana_archive.directories(rom)
+    bank, sequence = iguana_audio.regions(rom)
+    assert bank['offset'] == directory[b'data/sound/music.ctl'][0]+20
+    assert sequence['layout'] == 'iguana-compact-midi'
+    assert wav(preview(rom, sequence, {}))[0] == 22050
+    damaged = bytearray(rom)
+    at = directory[b'bin/example/ingame.bin'][0]+18
+    damaged[at:at+2] = bytes(2)
+    assert not list(iguana_archive.directories(damaged))
+
+
+def test_partial_control_keeps_only_validated_sample_frames(monkeypatch):
+    image = bytearray(0x5000)
+    control, end, wave = 0x100, 0x3100, 0x4000
+    struct.pack_into('>I', image, control+4, 0x202020)
+    samples = [dict(relative_offset=i*9, size=9, encoded_size=9, codec='N64 VADPCM', predictors=1)
+               for i in range(9)]
+    image[wave+8*9] = 0x0f
+
+    def bank(image, offset, *, relocation_base, **kwargs):
+        if relocation_base != 0x202000:
+            raise audio.BankError('wrong relocation')
+        return dict(offset=offset, size=32, samples=samples)
+
+    monkeypatch.setattr(audio, 'bank', bank)
+    relocation, _, found = iguana_audio._partial_bank(image, control, control, end, wave, len(image), lambda: None)
+    assert relocation == 0x202000 and len(found) == 8
+    image[wave+7*9] = 0x0f
+    assert iguana_audio._partial_bank(image, control, control, end, wave, len(image), lambda: None) is None
