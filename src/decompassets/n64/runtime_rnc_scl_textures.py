@@ -115,7 +115,10 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         if not layout:
             continue
         try:
-            if layout['size'] < 32 or layout['size'] > 4 * 1024 * 1024:
+            if layout['size'] < 32:
+                continue
+            header = rnc.unpack_chunked(image, layout, 0, 4, check=check)
+            if header != b'SCL\0' and layout['size'] > 4 * 1024 * 1024:
                 continue
             expanded += layout['size']
             if expanded > _MAX_EXPANDED:
