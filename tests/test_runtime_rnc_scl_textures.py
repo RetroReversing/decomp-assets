@@ -79,3 +79,23 @@ def test_regions_require_unique_pixels_and_palette_in_same_member(monkeypatch):
     struct.pack_into('>4s7I', raw, 0, b'SCL\0', 2, len(member), 0, 32, 0, 48, 0)
     struct.pack_into('>4I', raw, 32, 0, 32, 32, len(member)-32)
     assert not textures.regions(b'RNC\x81', [b'ram'])
+
+
+@pytest.mark.parametrize('case', ['adjacent', 'separated', 'duplicate_palette', 'duplicate_pixels', 'broken_directory'])
+def test_unnamed_resource_requires_unique_adjacent_palette_and_pixels(monkeypatch, case):
+    pixels = bytes(range(128))
+    palette = bytes(range(128, 160))
+    raw = bytearray(palette + pixels + b'\xff' * 256)
+    if case == 'separated':
+        raw = bytearray(palette + b'\xff' * 16 + pixels + b'\xff' * 256)
+    elif case == 'duplicate_palette':
+        raw[-32:] = palette
+    elif case == 'duplicate_pixels':
+        raw[-128:] = pixels
+    elif case == 'broken_directory':
+        raw[:4] = b'SCL\0'
+    layout = {'size': len(raw), 'chunks': [(100, 20)]}
+    monkeypatch.setattr(textures, 'observations', lambda *_: {(16, 16, b'digest', palette): pixels})
+    monkeypatch.setattr(textures.rnc, 'chunked', lambda *_: layout)
+    monkeypatch.setattr(textures.rnc, 'unpack_chunked', lambda *_, **__: bytes(raw))
+    assert bool(textures.regions(b'RNC\x81', [b'ram'])) == (case == 'adjacent')
