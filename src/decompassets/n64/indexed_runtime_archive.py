@@ -53,7 +53,7 @@ def members(image, check=lambda: None):
 
 
 def compressed_members(image, check=lambda: None):
-    """An offset-only variant: every member must be a bounded compressed stream."""
+    """An offset-only variant with bounded compressed and stored members."""
     at = image.find(MAGIC)
     if at < 4 or at+24 > len(image) or any(image[at-4:at]):
         return []
@@ -76,17 +76,23 @@ def compressed_members(image, check=lambda: None):
     if len(entries) < 17 or (entries[0] & 0x7fffffff) < offset+4*(len(entries)+1):
         return []
     result = []
+    compressed_count = 0
     for i, (word, following) in enumerate(zip(entries, entries[1:])):
         lo, hi = word & 0x7fffffff, following & 0x7fffffff
         if lo == hi:
             continue
-        if not word >> 31 or lo+4 > hi:
+        compressed = bool(word >> 31)
+        if compressed:
+            if lo+4 > hi:
+                return []
+            length = struct.unpack_from('>I', image, lo)[0] & 0x7fffffff
+            if length < 4 or length > hi-lo or hi-lo-length > 1:
+                return []
+            compressed_count += 1
+        elif hi-lo > formats.MAX_BYTES:
             return []
-        length = struct.unpack_from('>I', image, lo)[0] & 0x7fffffff
-        if length < 4 or length > hi-lo or hi-lo-length > 1:
-            return []
-        result.append(dict(index=i+1, start=lo, end=hi, compressed=True))
-    return result if len(result) >= 16 else []
+        result.append(dict(index=i+1, start=lo, end=hi, compressed=compressed))
+    return result if compressed_count >= 16 else []
 
 def unpack(image, row):
     """Expand one stored, zlib or bounded control-byte LZ member."""
