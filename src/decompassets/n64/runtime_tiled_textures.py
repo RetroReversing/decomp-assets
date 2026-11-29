@@ -5,6 +5,106 @@ import struct
 from .. import formats
 
 LAYOUT = 'runtime-tiled-ci8'
+CI4_LAYOUT = 'runtime-tiled-physical-ci4'
+
+
+def ci4_regions(image, snapshots, *, check=lambda: None):
+    """Find contiguous CI4 rows loaded as bytes with an independently matched TLUT."""
+    from .runtime_full_tiled import _COMMAND, _LOAD
+
+    found = {}
+    for ram in snapshots:
+        groups = {}
+        for match in _LOAD.finditer(ram):
+            check()
+            if match.start() % 8 or match.end()+48 > len(ram):
+                continue
+            source, load, sync, block, pipe, tile, bounds = _COMMAND.iter_unpack(match[0])
+            if (source[0] & 0xfffff000 != 0xfd480000 or load[0] & 0xfffc0000 != 0xf5480000
+                    or tile[0] & 0xfffc0000 != 0xf5400000 or sync != (0xe6000000, 0)
+                    or pipe != (0xe7000000, 0) or block[0] >> 24 != 0xf4 or bounds[0] >> 24 != 0xf2
+                    or load[1] >> 24 != block[1] >> 24 or tile[1] >> 24 != bounds[1] >> 24):
+                continue
+            left, top = ((block[0] >> 12) & 0xfff)//4, (block[0] & 0xfff)//4
+            right, bottom = ((block[1] >> 12) & 0xfff)//4, (block[1] & 0xfff)//4
+            if (block[0] & 0x003003 or block[1] & 0x000003 or (block[1] >> 12) & 3 != 2 or bounds[0] & 0x003003
+                    or bounds[1] & 0x003003 or left > right or top > bottom
+                    or ((bounds[0] >> 12) & 0xfff)//4 != left*2
+                    or ((bounds[1] >> 12) & 0xfff)//4 != right*2+1
+                    or (bounds[0] & 0xfff)//4 != top or (bounds[1] & 0xfff)//4 != bottom):
+                continue
+            stride = (source[0] & 0xfff)+1
+            width_bytes = right-left+1
+            if (not 8 <= stride <= 512 or right >= stride or bottom >= 512
+                    or (tile[0] >> 9 & 511)*8 != (width_bytes+7)//8*8
+                    or (load[0] & 0x3ffff) != (tile[0] & 0x3ffff)):
+                continue
+            palette_source, tile_sync, palette_tile, palette_sync, palette_load, palette_pipe = (
+                _COMMAND.unpack_from(ram, match.end()+8*i) for i in range(6))
+            if (palette_source[0] != 0xfd100000 or tile_sync != (0xe8000000, 0)
+                    or palette_tile != (0xf5000100, 0x07000000) or palette_sync != (0xe6000000, 0)
+                    or palette_load != (0xf0000000, 0x073fc000) or palette_pipe != (0xe7000000, 0)):
+                continue
+            pointer = source[1] & 0x1fffffff if 0x80000000 <= source[1] < 0xc0000000 else source[1]
+            palette = (palette_source[1] & 0x1fffffff if 0x80000000 <= palette_source[1] < 0xc0000000
+                       else palette_source[1])
+            index = (tile[1] >> 20) & 15
+            if pointer >= len(ram) or palette+512 > len(ram):
+                continue
+            key = (pointer, palette, index, stride, left, right)
+            groups.setdefault(key, set()).add((top, bottom))
+        for (pointer, palette, index, stride, left, right), spans in groups.items():
+            check()
+            height = 0
+            for start, end in sorted(spans):
+                if start > height:
+                    break
+                height = max(height, end+1)
+            size = stride*height
+            if height < 2 or size < 128 or size > 65536 or pointer+size > len(ram):
+                continue
+            pixels = bytes(ram[pointer:pointer+size])
+            colors = bytes(ram[palette:palette+512])
+            if len(set(pixels)) < 8 or len(set(colors)) < 8:
+                continue
+            offset, palette_offset = image.find(pixels), image.find(colors)
+            if (offset < 0 or image.find(pixels, offset+1) >= 0 or palette_offset < 0
+                    or image.find(colors, palette_offset+1) >= 0):
+                continue
+            width = (right-left+1)*2
+            key = (offset, palette_offset, index, stride, left, width, height)
+            found[key] = dict(offset=offset, size=size, kind='image', media='image', layout=CI4_LAYOUT,
+                confidence='validated', label=f'CI4 {width}×{height} · observed tiled rows', format='ci4',
+                width=width, height=height, row_stride=stride, row_start=left,
+                palette_offset=palette_offset, palette_index=index,
+                pixels_sha256=hashlib.sha256(pixels).hexdigest(), palette_sha256=hashlib.sha256(colors).hexdigest(),
+                preview_settings=dict(source='rom', format='auto', offset=offset),
+                reason='Contiguous captured CI4 tile rows and their complete TLUT uniquely match the cartridge; '
+                       'only the observed columns are shown.')
+    return list(found.values())
+
+
+def preview_ci4(image, asset, selection):
+    offset, size = asset['offset'], asset['size']
+    width, height = asset['width'], asset['height']
+    stride, start = asset['row_stride'], asset['row_start']
+    palette_offset, index = asset['palette_offset'], asset['palette_index']
+    if (any(type(value) is not int for value in (offset, size, width, height, stride, start, palette_offset, index))
+            or not 2 <= width <= 1024 or not 2 <= height <= 512 or not 8 <= stride <= 512
+            or not 128 <= size <= 65536 or not 0 <= offset <= len(image)-size or size != stride*height or width % 2
+            or not 0 <= start <= stride-width//2 or not 0 <= index < 16
+            or not 0 <= palette_offset <= len(image)-512):
+        raise formats.AssetError('The observed tiled texture changed. Scan ROM Explorer again.')
+    if (hashlib.sha256(image[offset:offset+size]).hexdigest() != asset.get('pixels_sha256')
+            or hashlib.sha256(image[palette_offset:palette_offset+512]).hexdigest() != asset.get('palette_sha256')):
+        raise formats.AssetError('The observed tiled texture changed. Scan ROM Explorer again.')
+    pixels = b''.join(image[offset+y*stride+start:offset+y*stride+start+width//2] for y in range(height))
+    palette = image[palette_offset+index*32:palette_offset+(index+1)*32]
+    result = formats.preview(bytes(pixels)+bytes(palette), dict(format='ci4', width=width, height=height,
+                             offset=0, palette_offset=len(pixels), palette_format='rgba5551-be'))
+    result['details']['note'] = asset['reason']
+    result['settings'] = asset['preview_settings']
+    return result
 
 
 def regions(image, snapshots, *, check=lambda: None):
