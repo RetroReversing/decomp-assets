@@ -96,7 +96,7 @@ def _deflate_candidates(image, check):
 
 
 def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
-    """Only assets whose decoded texels and palette are observed in runtime RAM."""
+    """Find assets whose original or decoded data is corroborated by runtime RAM."""
     snapshots = list(snapshots)
     if not snapshots:
         return []
@@ -296,6 +296,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     from . import (
         runtime_chunked_models,
         runtime_direct_models,
+        runtime_float_models,
         runtime_indexed_archive_textures,
         runtime_lzo_block_ci4,
         runtime_packed_tiles,
@@ -306,6 +307,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     )
     return (found + runtime_chunked_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_direct_models.regions(image, snapshots, check=check)
+            + runtime_float_models.regions(image, snapshots, check=check)
             + runtime_lzo_block_ci4.regions(image, snapshots, check=check, progress=progress)
             + runtime_indexed_archive_textures.regions(image, snapshots, check=check, progress=progress)
             + runtime_packed_tiles.regions(image, snapshots, check=check, progress=progress)
