@@ -115,6 +115,7 @@ def regions(image, snapshots, *, check=lambda: None):
             found[key] = asset
     from . import runtime_full_tiled, runtime_tiled_textures
     return (list(found.values()) + runtime_tiled_textures.regions(image, snapshots, check=check)
+            + runtime_tiled_textures.ci4_regions(image, snapshots, check=check)
             + runtime_full_tiled.regions(image, snapshots, check=check))
 
 
