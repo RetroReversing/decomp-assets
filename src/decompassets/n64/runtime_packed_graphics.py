@@ -328,6 +328,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         runtime_rnc_f3dlx_models,
         runtime_rnc_f3dlx_view,
         runtime_rnc_scl_textures,
+        runtime_rnc_task_ci4,
         runtime_sprite_streams,
         runtime_yay_graphics,
         runtime_zip_models,
@@ -343,6 +344,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             + runtime_indexed_archive_textures.regions(image, snapshots, check=check, progress=progress)
             + runtime_packed_tiles.regions(image, snapshots, check=check, progress=progress)
             + runtime_rnc_chunk_models.regions(image, snapshots, check=check, progress=progress)
+            + runtime_rnc_task_ci4.regions(image, snapshots, check=check, progress=progress)
             + merged_rnc
             + runtime_refpack_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_rnc_scl_textures.regions(image, snapshots, check=check, progress=progress)
