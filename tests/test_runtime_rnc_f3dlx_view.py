@@ -223,3 +223,44 @@ def test_many_palette_variants_do_not_hide_a_unique_exact_source(monkeypatch):
     contents[19*64] = pixels + palette[:20] + b'\xff'*12
     asset, = view.regions(bytes(image), [ram])
     assert not asset['meshes'][0]['materials']
+
+
+def test_single_matrix_mesh_is_added_only_with_a_checked_texture(monkeypatch):
+    ram, points = task(monkeypatch)
+    original = bytearray(view.runtime_task_textures._trace_f3dex1(None))
+    struct.pack_into('>I', original, 20, 0x80000100)  # Both vertex loads use the same matrix.
+    state = struct.pack('>IIII', 0xb6000000, 0x40000, 0xbb000001, 0x80008000)
+    monkeypatch.setattr(view.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: state + original)
+    pixels, palette = bytes([0x12]*8), bytes(range(32))
+    tile = (pixels, palette, 4, 4, 'rgba5551-be', 'repeat')
+    monkeypatch.setattr(view, '_draw_materials', lambda *_: {48: tile, 56: tile})
+    image = bytearray(128)
+    for at in (0, 64):
+        image[at:at+4] = b'RNC\x01'
+        struct.pack_into('>II', image, at+4, 64, 1)
+    contents = {0: b''.join(points), 64: pixels+palette}
+    monkeypatch.setattr(view.rnc, 'unpack_at', lambda _image, at, **_kwargs: (contents[at], 19))
+    asset, = view.regions(bytes(image), [ram])
+    result = view.preview(bytes(image), asset, {'mesh': 0})
+    assert result['materials'] and all(face['material'] == 0 for face in result['surfaces'])
+    assert len({tuple(matrix) for matrix in asset['meshes'][0]['matrices']}) == 1
+    contents[64] = bytes(40)
+    assert not view.regions(bytes(image), [ram])
+
+
+def test_single_matrix_candidates_do_not_displace_mixed_groups(monkeypatch):
+    ram, _ = task(monkeypatch)
+    mixed = view.runtime_task_textures._trace_f3dex1(None)
+    single = bytearray(mixed)
+    struct.pack_into('>I', single, 20, 0x80000100)
+    state = struct.pack('>IIII', 0xb6000000, 0x40000, 0xbb000001, 0x80008000)
+    other = bytearray(ram)
+    monkeypatch.setattr(view.runtime_task_textures, '_task_info',
+                        lambda snapshot, at: (1 if snapshot is ram else 2, 1) if at == 0 else None)
+    monkeypatch.setattr(view.runtime_task_textures, '_trace_f3dex1',
+                        lambda _ram, at, *_args, **_kwargs: state+(single if at == 1 else mixed))
+    monkeypatch.setattr(view, '_draw_materials', lambda *_: {48: ('tile',)})
+    monkeypatch.setattr(view, '_MAX_GROUPS', 1)
+    groups = view.observations([ram, other], include_materials=True, include_single=True)
+    assert len(groups) == 1
+    assert len({vertex[1] for face, _ in groups[0] for vertex in face}) == 2
