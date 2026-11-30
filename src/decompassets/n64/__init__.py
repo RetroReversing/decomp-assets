@@ -494,8 +494,9 @@ def regions(image, *, context=None, **kwargs):
     known.extend(iain.regions(image,**kwargs))
     known.extend(iguana_textures.regions(image,models=iguana_models,**kwargs))
     known.extend(iguana_texture_banks.regions(image,**kwargs))
-    from . import rnc_flc
+    from . import paged_gray_animation, rnc_flc
     known.extend(rnc_flc.regions(image,**kwargs))
+    known.extend(paged_gray_animation.regions(image,**kwargs))
     known.extend(iguana_models)
     known.extend(iguana_audio.regions(image,**kwargs))
     known.extend(iguana_skin_models.regions(image,**kwargs))
@@ -858,6 +859,9 @@ def preview(data, asset, selection):
     if asset.get('layout') in (romdisk_art.IMAGE, romdisk_art.MODEL):return romdisk_art.preview(data,asset,selection)
     if asset.get('layout') == rnc_reloc_display.LAYOUT:return rnc_reloc_display.preview(data,asset,selection)
     if asset.get('layout') == rnc_reloc_display.IMAGE:return rnc_reloc_display.image_preview(data,asset,selection)
+    if asset.get('layout')=='paged-grayscale-animation':
+        from . import paged_gray_animation
+        return paged_gray_animation.preview(data,asset,selection)
     if asset.get('layout')=='rnc-flc-animation':
         from . import rnc_flc
         return rnc_flc.preview(data,asset,selection)
