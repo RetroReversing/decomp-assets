@@ -101,12 +101,69 @@ def _bank_capture(ram, controls, bank, *, check=lambda: None):
     return list(set(results))
 
 
+def player_link(ram, sequence_ranges, controls, *, check=lambda: None):
+    """Find a relocated instrument bank and a player pointing into a captured score."""
+    if len(controls) < 12:
+        return False
+    bank = struct.unpack_from('>I', controls, 4)[0]
+    if bank + 12 > len(controls):
+        return False
+    count = struct.unpack_from('>H', controls, bank)[0]
+    if not 2 <= count <= 128 or bank + 12 + 4*count > len(controls):
+        return False
+    offsets = struct.unpack_from(f'>{count}I', controls, bank+12)
+    if any(not 0 < value < len(controls) for value in offsets):
+        return False
+    signature = controls[bank:bank+2] + b'\x01\x00' + controls[bank+4:bank+12]
+    at = ram.find(signature)
+    visits = 0
+    while at >= 0:
+        check()
+        visits += 1
+        if visits > 1024:
+            return False
+        base = at-bank
+        if base >= 0 and at+12+4*count <= len(ram):
+            actual = struct.unpack_from(f'>{count}I', ram, at+12)
+            if all(pointer == 0x80000000+base+offset for pointer, offset in zip(actual, offsets)):
+                pointer = struct.pack('>I', 0x80000000+at)
+                player = ram.find(pointer)
+                while player >= 0:
+                    visits += 1
+                    if visits > 1024:
+                        return False
+                    if player % 4 == 0 and player+36+16*4 <= len(ram):
+                        seq = struct.unpack_from('>I', ram, player+12)[0]
+                        for start, end in sequence_ranges:
+                            if seq == start:
+                                tracks = struct.unpack_from('>16I', ram, player+36)
+                                if sum(start <= value < end for value in tracks) >= 2:
+                                    return True
+                    player = ram.find(pointer, player+1)
+        at = ram.find(signature, at+1)
+    return False
+
+
+def _chunked_score(image, start, *, check=lambda: None):
+    from .. import rnc
+    if start+18 > len(image):
+        return None
+    size, packed, count = struct.unpack_from('>IIH', image, start+4)
+    if (not 0 < size <= 2*1024*1024 or not 0 < packed <= 2*1024*1024
+            or count != (size+8191)//8192 or start+18+2*count+packed > len(image)):
+        return None
+    layout = rnc.chunked(image, start, chunk_bytes=8192)
+    if layout is None or layout['end'] > start+18+2*count+packed:
+        return None
+    return rnc.unpack_chunked(image, layout, check=check), layout['end']-start
+
+
 def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     """Pair checked compressed scores and controls using captured audio events."""
     import hashlib
 
     from .. import rnc
-    from . import audio
+    from . import audio, rnc_adpcm, rnc_b1_audio, uv_sequences
 
     scores, banks = [], []
     pos = expanded = count = 0
@@ -132,7 +189,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         digest = hashlib.sha256(raw).hexdigest()
         rows = score_rows(raw, check=check)
         if rows:
-            scores.append((start, used, digest, raw, rows))
+            scores.append((start, used, digest, raw, rows, False))
         if raw[:2] == b'B1':
             try:
                 bank = audio.bank(raw, 0, check=check)
@@ -142,8 +199,59 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                 banks.append((start, used, digest, raw, bank))
         if len(scores) > 32 or len(banks) > 32:
             return []
+    # These paged streams do not use the standard RNC packed checksum; the
+    # complete directory and its active player must also agree with RAM.
+    pos = 0
+    while (pos := image.find(b'RNC\x81', pos)) >= 0:
+        start = pos
+        pos += 4
+        check()
+        if start+8 > len(image):
+            continue
+        candidate_size = struct.unpack_from('>I', image, start+4)[0]
+        if 0 < candidate_size <= 2*1024*1024:
+            expanded += candidate_size
+            if expanded > 512*1024*1024:
+                return []
+        try:
+            decoded = _chunked_score(image, start, check=check)
+        except rnc.RncError:
+            continue
+        if decoded is None:
+            continue
+        raw, used = decoded
+        rows = score_rows(raw, check=check)
+        if rows:
+            scores.append((start, used, hashlib.sha256(raw).hexdigest(), raw, rows, True))
+        if len(scores) > 32:
+            return []
+    # Some compressed control graphs use an output checksum instead of the
+    # usual packed checksum. The existing B1 reader checks that checksum.
+    pos = 0
+    while any(item[-1] for item in scores) and (pos := image.find(b'RNC\x01', pos)) >= 0:
+        start = pos
+        pos += 4
+        check()
+        if start+12 > len(image):
+            continue
+        output_size, packed_size = struct.unpack_from('>II', image, start+4)
+        if not 0 < output_size <= 2*1024*1024 or not 0 < packed_size <= 2*1024*1024:
+            continue
+        expanded += output_size
+        if expanded > 512*1024*1024:
+            return []
+        try:
+            raw, used, _ = rnc_b1_audio._read(image, start)
+            bank = audio.bank(raw, 0, check=check)
+        except (rnc.RncError, audio.BankError):
+            continue
+        if bank['programs'] and not any(item[0] == start for item in banks):
+            banks.append((start, used, hashlib.sha256(raw).hexdigest(), raw, bank))
+        if len(banks) > 32:
+            return []
     result = []
-    for start, used, digest, raw, rows in scores:
+    wave_bases = {}
+    for start, used, digest, raw, rows, chunked in scores:
         links = set()
         for ram in snapshots:
             starts = set()
@@ -158,8 +266,30 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             if not starts:
                 continue
             for control, csize, cdigest, decoded, bank in banks:
-                for bank_address, wave in _bank_capture(ram, decoded, bank, check=check):
-                    if not queue_link(ram, starts, bank_address, check=check):
+                captures = _bank_capture(ram, decoded, bank, check=check) if not chunked else []
+                if chunked:
+                    try:
+                        checked_controls, _, _ = rnc_b1_audio._read(image, control)
+                    except (rnc.RncError, audio.BankError):
+                        continue
+                    if checked_controls != decoded:
+                        continue
+                    event_lists = [compact_midi.sequence(raw[row['offset']:row['offset']+row['size']])[1]
+                                   for row in rows]
+                    if not uv_sequences._bank_covers(event_lists, bank['programs']):
+                        continue
+                    ranges = [(address, address+row['size']) for row in rows
+                              for address in starts
+                              if ram[address-0x80000000:address-0x80000000+row['size']]
+                              == raw[row['offset']:row['offset']+row['size']]]
+                    if player_link(ram, ranges, decoded, check=check):
+                        if control not in wave_bases:
+                            wave_bases[control] = rnc_adpcm.wave_base(image, bank['samples'], check)
+                        wave = wave_bases[control]
+                        if wave is not None:
+                            captures.append((None, wave))
+                for bank_address, wave in captures:
+                    if not chunked and not queue_link(ram, starts, bank_address, check=check):
                         continue
                     span = max(s['relative_offset']+s['size'] for s in bank['samples'])
                     if (wave+span > len(image) or not audio._fits(image, bank, wave, [audio.MAX_HEADER_CHECKS], check)
@@ -171,15 +301,17 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             continue
         control, csize, cdigest, wave, span, wdigest = links.pop()
         result.append(dict(offset=start, size=used, digest=digest, kind='music sequence', media='audio',
-                           layout=LAYOUT, audio_kind='indexed sample directory',
+                           layout=LAYOUT, chunked=chunked, audio_kind='indexed sample directory',
                            label='Captured music sequences', confidence='validated', sequences=rows,
                            control=control, control_size=csize, control_digest=cdigest,
                            table_offset=wave, table_size=span, table_digest=wdigest,
                            samples=[dict(size=row['size'], codec='Nintendo compact MIDI',
                                          label=f'Sequence {i}', preview_available=bool(row['notes']))
                                     for i, row in enumerate(rows)],
-                           reason='A captured audio event queue links this checked sequence directory and bank; '
-                                  'all relocated instrument samples match the cartridge table.',
+                           reason=('A captured player links this sequence and relocated bank; the other directory entries '
+                                   'use the same bank by inference.' if chunked else
+                                   'A captured audio event queue links this checked sequence directory and bank; '
+                                   'all relocated instrument samples match the cartridge table.'),
                            preview_settings=dict(source='rom', format='auto', offset=start)))
     return result
 
@@ -193,8 +325,13 @@ def preview(image, asset, selection):
 
     start_seconds = formats.integer(selection.get('start_seconds', 0), 'Preview start (seconds)', 0, 3600)
     try:
-        raw, used = rnc.unpack_at(image, asset['offset'], max_output=2*1024*1024, max_packed=2*1024*1024)
-        controls, cused = rnc.unpack_at(image, asset['control'], max_output=2*1024*1024, max_packed=2*1024*1024)
+        if asset.get('chunked'):
+            from . import rnc_b1_audio
+            raw, used = _chunked_score(image, asset['offset'])
+            controls, cused, _ = rnc_b1_audio._read(image, asset['control'])
+        else:
+            raw, used = rnc.unpack_at(image, asset['offset'], max_output=2*1024*1024, max_packed=2*1024*1024)
+            controls, cused = rnc.unpack_at(image, asset['control'], max_output=2*1024*1024, max_packed=2*1024*1024)
         wave, span = asset['table_offset'], asset['table_size']
         if (used != asset['size'] or hashlib.sha256(raw).hexdigest() != asset['digest']
                 or cused != asset['control_size'] or hashlib.sha256(controls).hexdigest() != asset['control_digest']
