@@ -1,0 +1,94 @@
+"""A named compressed control and its raw wave member, built from synthetic data."""
+import struct
+
+import pytest
+
+from decompassets.formats import AssetError
+from decompassets.n64 import lzo_resource_audio, lzo_resource_textures, ptr_audio
+
+from .test_ptr_audio import fixture, wav
+
+
+def _literal(data):
+    count = len(data)-18
+    extension = bytearray()
+    while count > 255:
+        extension.append(0)
+        count -= 255
+    return b'\0' + bytes(extension) + bytes([count]) + data + b'\x11\0\0'
+
+
+def archive(extra=()):
+    original = fixture()
+    control = original[64:64+ptr_audio.bank(original, 64)['size']]
+    assert 18 <= len(control) <= 273
+    packed = _literal(control)
+    files = [(b'test.ptr', control, packed, 4), (b'test.wbk', original[320:], original[320:], 5),
+             (b'extra1.bin', b'1234', b'1234', 5), (b'extra2.bin', b'5678', b'5678', 5), *extra]
+    payload = bytearray(b'fs\x02\x05' + bytes(12))
+    entries = []
+    for name, decoded, data, kind in files:
+        payload.extend(bytes(-len(payload) % 8))
+        entries.append((name, len(decoded), len(payload), kind, len(data)))
+        payload.extend(data)
+    payload.extend(bytes(-len(payload) % 8))
+    table = len(payload)
+    struct.pack_into('>3I', payload, 4, 0, table, len(files))
+    for name, decoded, offset, kind, size in entries:
+        payload.extend(name.ljust(24, b'\0') + struct.pack('>4I', decoded, offset, kind, size))
+    return bytes(payload), entries
+
+
+def test_named_lzo_control_and_wave_pair_are_bounded_and_playable():
+    image, entries = archive()
+    bank, = lzo_resource_audio.regions(image)
+    assert len(bank['samples']) == 2
+    rate, frames, samples = wav(ptr_audio.preview(image, bank, {'sample': 0}))
+    assert rate == 22050 and frames and any(samples)
+    damaged = bytearray(image)
+    damaged[entries[1][2]+16] = 0x0f
+    assert not lzo_resource_audio.regions(damaged)
+    assert not lzo_resource_audio.regions(image[:-1])
+    damaged = bytearray(image)
+    damaged[entries[0][2]+12] ^= 1
+    with pytest.raises(AssetError):
+        ptr_audio.preview(damaged, bank, {'sample': 0})
+
+
+def test_directory_requires_unique_names_and_matching_wave_files():
+    image, _ = archive()
+    table = int.from_bytes(image[8:12], 'big')
+    damaged = bytearray(image)
+    damaged[table+40:table+64] = b'test.ptr'.ljust(24, b'\0')
+    assert not list(lzo_resource_audio.directories(damaged))
+    damaged = bytearray(image)
+    damaged[table+40:table+64] = b'other.wbk'.ljust(24, b'\0')
+    assert not lzo_resource_audio.regions(damaged)
+
+
+@pytest.mark.parametrize('flag,pixels,palette,format_name', [
+    (0, bytes([0, 1, 1, 0]), bytes.fromhex('0001ffff')+bytes(508), 'ci8'),
+    (8, bytes.fromhex('f80107c1003fffff'), b'', 'rgba5551-be'),
+    (16, bytes.fromhex('0100'), bytes.fromhex('0001ffff')+bytes(28), 'ci4'),
+    (24, bytes([0, 64, 128, 255]), b'', 'i8'),
+])
+def test_named_lzo_texture_formats_and_changed_resource(flag, pixels, palette, format_name):
+    header = b'wn\x02\x04' + struct.pack('>3I', flag, 2, 2) + bytes(16)
+    padding = bytes(-len(pixels) % 8) if palette else b''
+    data = header+pixels+padding+palette
+    image, entries = archive([(b'image.wms', data, _literal(data), 4)])
+    asset, = lzo_resource_textures.regions(image)
+    assert asset['preview_settings']['display_format'] == format_name.upper()
+    result = lzo_resource_textures.preview(image, asset, {})
+    assert result['data_url'].startswith('data:image/png;base64,')
+    broken = bytearray(image)
+    broken[entries[-1][2]+8] ^= 1
+    with pytest.raises(AssetError):
+        lzo_resource_textures.preview(broken, asset, {})
+
+
+def test_named_texture_rejects_wrong_dimensions_or_incomplete_palette():
+    header = b'wn\x02\x04' + struct.pack('>3I', 0, 2, 2) + bytes(16)
+    data = header+bytes(8)+bytes(510)
+    image, _ = archive([(b'image.wms', data, _literal(data), 4)])
+    assert not lzo_resource_textures.regions(image)

@@ -1,0 +1,74 @@
+"""Checked row-major images in named LZO cartridge resources."""
+import hashlib
+import struct
+
+from .. import formats, lzo1x
+from . import lzo_resource_audio
+
+LAYOUT = 'lzo-named-texture'
+_REASON = ('The named resource, LZO extent, stored dimensions and exact pixel/palette lengths agree. '
+           'The row-major pixel and RGBA5551 palette interpretations are inferred.')
+_MAX_EXPANDED = 64 * 1024 * 1024
+
+
+def _layout(data):
+    if len(data) < 32 or data[:3] != b'wn\x02' or data[3] not in (0, 2, 4):
+        return None
+    flag, width, height = struct.unpack_from('>3I', data, 4)
+    mode = {0: 'ci8', 8: 'rgba5551-be', 16: 'ci4', 24: 'i8'}.get(flag)
+    if (not mode or not 1 <= width <= formats.MAX_DIMENSION or not 1 <= height <= formats.MAX_DIMENSION
+            or width*height > formats.MAX_PIXELS):
+        return None
+    row = (width+1)//2 if mode == 'ci4' else width*(2 if mode == 'rgba5551-be' else 1)
+    pixels = row*height
+    options = dict(format=mode, width=width, height=height, offset=32)
+    if mode in ('ci4', 'ci8'):
+        palette = 32+((pixels+7)&~7)
+        if palette+(32 if mode == 'ci4' else 512) != len(data):
+            return None
+        options.update(palette_offset=palette, palette_format='rgba5551-be')
+    elif 32+pixels != len(data):
+        return None
+    return options
+
+
+def regions(image, *, check=lambda: None, progress=lambda _: None):
+    result = []
+    expanded = 0
+    for directory in lzo_resource_audio.directories(image, check=check):
+        for name, (start, packed, size, codec) in directory.items():
+            if not name.endswith(b'.wms') or codec != 4 or expanded+size > _MAX_EXPANDED:
+                continue
+            check()
+            expanded += size
+            try:
+                data, used = lzo1x.unpack(image[start:start+packed], limit=size)
+            except ValueError:
+                continue
+            if used != packed or len(data) != size or not (options := _layout(data)):
+                continue
+            result.append(dict(offset=start, size=packed, kind='image', media='image',
+                               label='Named compressed texture', confidence='validated', layout=LAYOUT,
+                               reason=_REASON, decoded_size=size, decoded_digest=hashlib.sha256(data).hexdigest(),
+                               preview_settings=dict(format='auto', source='rom', offset=start,
+                                                     display_format=options['format'].upper(),
+                                                     width=options['width'], height=options['height'])))
+    return result
+
+
+def preview(image, asset, selection):
+    start, packed = asset['offset'], asset['size']
+    if not 0 <= start < start+packed <= len(image) or not 0 < asset['decoded_size'] <= _MAX_EXPANDED:
+        raise formats.AssetError('The compressed texture changed. Rescan ROM Explorer.')
+    try:
+        data, used = lzo1x.unpack(image[start:start+packed], limit=asset['decoded_size'])
+    except ValueError as exc:
+        raise formats.AssetError('The compressed texture changed. Rescan ROM Explorer.') from exc
+    if (used != packed or len(data) != asset['decoded_size']
+            or hashlib.sha256(data).hexdigest() != asset['decoded_digest']
+            or not (options := _layout(data))):
+        raise formats.AssetError('The compressed texture changed. Rescan ROM Explorer.')
+    result = formats.preview(data, options)
+    result['details']['note'] = _REASON
+    result['settings'] = dict(asset['preview_settings'])
+    return result
