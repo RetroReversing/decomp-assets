@@ -973,7 +973,7 @@ def preview(data, asset, selection):
     from . import runtime_rnc_task_ci4
     if asset.get('layout') == runtime_rnc_task_ci4.LAYOUT:return runtime_rnc_task_ci4.preview(data,asset,selection)
     from . import runtime_refpack_models
-    if asset.get('layout') == runtime_refpack_models.LAYOUT:return runtime_refpack_models.preview(data,asset,selection)
+    if asset.get('layout') in (runtime_refpack_models.LAYOUT, runtime_refpack_models.POSITION_LAYOUT):return runtime_refpack_models.preview(data,asset,selection)
     from . import runtime_erz_models
     if asset.get('layout') == runtime_erz_models.LAYOUT:return runtime_erz_models.preview(data,asset,selection)
     from . import runtime_edl_models
