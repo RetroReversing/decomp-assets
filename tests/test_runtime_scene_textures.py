@@ -24,6 +24,14 @@ def test_scene_materials_are_selectable_and_preview_rechecks_link(monkeypatch):
     assert len(bank['model_source']['meshes']) == 2
     assert bank['texture_count'] == 3
     assert textures.preview(bytes(32), bank, {'texture': 2})['data_url'] == png(40)
+    bank['textures'][2]['preview_settings']['format'] = 'ci8'
+    with pytest.raises(formats.AssetError):
+        textures.preview(bytes(32), bank, {'texture': 2})
+    bank['textures'][2]['preview_settings']['format'] = 'ci4'
+    bank['textures'][2]['material'] = -1
+    with pytest.raises(formats.AssetError):
+        textures.preview(bytes(32), bank, {'texture': 2})
+    bank['textures'][2]['material'] = 1
     images[1][1] = png(50)
     with pytest.raises(formats.AssetError):
         textures.preview(bytes(32), bank, {'texture': 2})
