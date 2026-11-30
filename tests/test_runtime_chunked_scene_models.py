@@ -55,3 +55,33 @@ def test_preview_rejects_changed_source_and_malformed_metadata(monkeypatch):
     item['member_offset'] = -1
     with pytest.raises(formats.AssetError):
         scene.preview(image, asset, {'mesh': 0})
+
+
+def test_captured_pose_requires_unique_ordered_topology():
+    faces = [(0, 1, 2), (3, 4, 5)]
+    models = [dict(index=1, vertices=list(range(6)), faces=faces)]
+    mesh = dict(vertices=6, faces=faces, data='abcd')
+    captured = dict(offset=0, meshes=[mesh], label='Captured', preview_settings={})
+    assert len(scene._poses([captured], models)[1]) == 1
+    models.append(dict(index=2, vertices=list(range(6)), faces=faces))
+    assert not scene._poses([captured], models)
+    models.pop()
+    mesh['faces'] = list(reversed(faces))
+    assert not scene._poses([captured], models)
+
+
+def test_pose_preview_keeps_material_topology_and_rejects_mismatch(monkeypatch):
+    image, _raw, samples = fixture(monkeypatch)
+    assets = scene.regions(image, [b''.join(samples)])
+    asset = assets[0]
+    normal = scene.preview(image, asset, {'mesh': 0})
+    pose = dict(vertices=[(1, 2, 3)] * len(normal['vertices']), surfaces=normal['surfaces'])
+    asset['meshes'][0]['pose'] = {}
+    monkeypatch.setattr(scene.runtime_f3dlx_packed_frames, 'preview', lambda *_args: pose)
+    result = scene.preview(image, asset, {'mesh': 0})
+    assert result['vertices'] == pose['vertices']
+    assert result['surfaces'] == normal['surfaces']
+    assert 'captured at runtime' in result['note']
+    pose['surfaces'] = [dict(indices=[0, 2, 1])]
+    with pytest.raises(formats.AssetError):
+        scene.preview(image, asset, {'mesh': 0})
