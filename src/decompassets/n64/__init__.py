@@ -2,6 +2,7 @@
 
 - textures.py: indexed texture banks (CI4/CI8, RGBA32, the six-level RGBA16 mipmap layout), raw or RNC-packed.
 - constructed_resource_textures.py: indexed packed textures identified by loader and drawing code.
+- indexed_archive_textures.py: indexed textures and palettes in closed archive display lists.
 - runtime_packed_tiles.py: captured CI4 tiles in bounded byte-coded resources.
 - runtime_rnc_music.py: captured audio-event links to compressed scores and instrument banks.
 - runtime_lsb_lz.py: captured CI4 tiles in bounded LSB-first LZ streams.
@@ -143,6 +144,7 @@ def regions(image, *, context=None, **kwargs):
         iguana_textures,
         img_textures,
         indexed_archive_models,
+        indexed_archive_textures,
         indexed_be_textures,
         indexed_deflate_models,
         indexed_partial_audio,
@@ -323,6 +325,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(level_world.regions(image, **kwargs))
     known.extend(level_world_models.regions(image, **kwargs))
     known.extend(indexed_archive_models.regions(image, **kwargs))
+    known.extend(indexed_archive_textures.regions(image, **kwargs))
     known.extend(indexed_pic_images.regions(image, **kwargs))
     known.extend(embedded_ci8.regions(image, **kwargs))
     known.extend(embedded_geometry.regions(image, **kwargs))
@@ -603,6 +606,7 @@ def preview(data, asset, selection):
         iguana_textures,
         img_textures,
         indexed_archive_models,
+        indexed_archive_textures,
         indexed_be_textures,
         indexed_deflate_models,
         indexed_pic_images,
@@ -870,6 +874,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == indexed_sprite_banks.LAYOUT:return indexed_sprite_banks.preview(data,asset,selection)
     if asset.get('layout') == grid_tile_meshes.LAYOUT:return grid_tile_meshes.preview(data,asset,selection)
     if asset.get('layout') == indexed_archive_models.LAYOUT:return indexed_archive_models.preview(data,asset,selection)
+    if asset.get('layout') == indexed_archive_textures.LAYOUT:return indexed_archive_textures.preview(data,asset,selection)
     if asset.get('layout') in (reloc_level_objects.LAYOUT, reloc_level_objects.IMAGE):return reloc_level_objects.preview(data,asset,selection)
     if asset.get('layout') in (romdisk_art.IMAGE, romdisk_art.MODEL):return romdisk_art.preview(data,asset,selection)
     if asset.get('layout') == rnc_reloc_display.LAYOUT:return rnc_reloc_display.preview(data,asset,selection)

@@ -18,7 +18,7 @@ repository has kept its history.
 Nintendo 64 first. The shared readers in `formats.py` (pixel layouts, palettes, PCM, VAG, PNG/JPEG/WAVE checks) and
 the RNC unpacker work for any console. The N64 recognisers include CI4 and RGBA32 descriptor-table
 texture banks and EMsh meshes in the RNC method-1 variant that validates a 32-bit sum of the decoded bytes. The interface may change before 1.0.
-Iguana bitmap sets also support variable-sized RNC pages, two-byte-aligned resources, indexed palettes and intensity textures.
+Iguana bitmap sets also support variable-sized RNC pages, two-byte-aligned resources, indexed palettes and intensity textures. Closed display lists in indexed compressed archives also expose their locally addressed indexed textures and palettes.
 Complete typed Iguana geometry resources can be previewed without a filename directory; skeletal transforms are used only when their data validates.
 
 ## Use
