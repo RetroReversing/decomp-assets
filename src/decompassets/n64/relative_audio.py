@@ -139,7 +139,8 @@ def preview(image, asset, selection):
         if not uv_sequences._bank_covers([events], bank['programs']):
             raise formats.AssetError('The song no longer matches its instrument bank. Scan ROM Explorer again.')
         pcm, stats = compact_midi_render.render(image, table, division, events,
-                                                uv_sequences.note_voices(events, bank['programs']), book_image=control)
+                                                uv_sequences.note_voices(events, bank['programs'],
+                                                    instrument_count=bank['instrument_counts'][0]), book_image=control)
         payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2,
                                                   rate=compact_midi_render.RATE, length=len(pcm)))
         details.update(stats, format='Nintendo compact MIDI', sample=0,

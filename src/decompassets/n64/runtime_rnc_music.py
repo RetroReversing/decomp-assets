@@ -208,7 +208,8 @@ def preview(image, asset, selection):
         row = rows[index]
         division, events = compact_midi.sequence(raw[row['offset']:row['offset']+row['size']])
         pcm, stats = compact_midi_render.render(image, wave, division, events,
-                                                uv_sequences.note_voices(events, bank['programs']),
+                                                uv_sequences.note_voices(events, bank['programs'],
+                                                    instrument_count=bank['instrument_counts'][0]),
                                                 book_image=controls)
     except (KeyError, TypeError, ValueError, rnc.RncError, audio.BankError):
         raise formats.AssetError('The captured music resources changed. Scan ROM Explorer again.') from None
