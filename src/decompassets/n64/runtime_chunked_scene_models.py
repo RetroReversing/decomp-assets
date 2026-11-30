@@ -3,11 +3,36 @@ import hashlib
 from collections import defaultdict
 
 from .. import formats, rnc
-from . import chunked_scene_models, runtime_variable_rnc_textures
+from . import chunked_scene_models, runtime_f3dlx_packed_frames, runtime_variable_rnc_textures
 
 LAYOUT = 'runtime-chunked-scene-models'
 _MAX_TOTAL = 128 * 1024 * 1024
 _MAX_MEMBER = 2 * 1024 * 1024
+_MAX_POSES = 4
+
+
+def _poses(captures, models):
+    """Link a captured pose only when its entire ordered topology is unique."""
+    by_topology = defaultdict(list)
+    for model in models:
+        key = len(model['vertices']), tuple(map(tuple, model['faces']))
+        by_topology[key].append(model['index'])
+    poses = defaultdict(list)
+    seen = set()
+    for asset in captures:
+        for mesh in asset['meshes']:
+            key = mesh['vertices'], tuple(map(tuple, mesh['faces']))
+            candidates = by_topology.get(key, [])
+            if len(candidates) != 1:
+                continue
+            index = candidates[0]
+            identity = index, mesh['data']
+            if identity in seen or len(poses[index]) >= _MAX_POSES:
+                continue
+            seen.add(identity)
+            poses[index].append(dict(offset=asset['offset'], meshes=[mesh],
+                                     label=asset['label'], preview_settings=asset['preview_settings']))
+    return poses
 
 
 def _captured(raw, models, snapshots, check):
@@ -33,7 +58,7 @@ def _captured(raw, models, snapshots, check):
     return False
 
 
-def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
+def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None, captures=None):
     if not snapshots:
         return []
     result, expanded, pos = [], 0, 0
@@ -54,15 +79,21 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         models = chunked_scene_models.models(raw, check=check)
         if not models or not _captured(raw, models, snapshots, check):
             continue
+        if captures is None:
+            captures = runtime_f3dlx_packed_frames.regions(image, snapshots, check=check)
+        poses = _poses(captures, models)
         grouped = defaultdict(list)
         for model in models:
             lo, hi = model['start'], model['end']
             if hi-lo > _MAX_MEMBER:
                 continue
             index = lo // block['chunk_bytes']
-            grouped[index].append(dict(name=f"Model {model['index']+1}", index=model['index'],
+            item = dict(name=f"Model {model['index']+1}", index=model['index'],
                 member_offset=lo, member_size=hi-lo, digest=hashlib.sha256(raw[lo:hi]).hexdigest(),
-                vertices=len(model['vertices']), triangles=len(model['faces']), partial=model['partial']))
+                vertices=len(model['vertices']), triangles=len(model['faces']), partial=model['partial'])
+            grouped[index].append(item)
+            for number, pose in enumerate(poses[model['index']], 1):
+                grouped[index].append(dict(item, name=f"Model {model['index']+1} — captured pose {number}", pose=pose))
         end = block['end']
         digest = hashlib.sha256(image[start:end]).hexdigest()
         for index, meshes in sorted(grouped.items()):
@@ -111,12 +142,25 @@ def preview(image, asset, selection):
     surfaces = linked['surfaces'] if linked else [
         dict(indices=face, uv=[[0,0]]*3, colors=[[255,255,255,255]]*3, material=None) for face in model['faces']]
     faces = [surface['indices'] for surface in surfaces]
+    if 'pose' in item:
+        try:
+            pose = item['pose']
+            captured = runtime_f3dlx_packed_frames.preview(image, pose, {'mesh': 0})
+            if (len(captured['vertices']) != len(vertices)
+                    or [tuple(s['indices']) for s in captured['surfaces']] != list(map(tuple, faces))):
+                raise ValueError
+            vertices = captured['vertices']
+        except (KeyError, TypeError, ValueError, formats.AssetError):
+            raise formats.AssetError('The captured model changed. Scan ROM Explorer again.') from None
     edges = {tuple(sorted((face[i], face[(i+1)%3]))) for face in faces for i in range(3)}
     note = ('Textures, UVs and supported primitive colors follow the scene commands; '
             'lighting, combiner effects, scene placement and animation are not reconstructed.'
             if linked else 'Local geometry; scene placement, materials and animation are not reconstructed.')
     if linked and linked['partial']:
         note += ' Some materials could not be reproduced.'
+    if 'pose' in item:
+        note += (' This pose was captured at runtime and verified against packed ROM frames; '
+                 'its UVs and materials come from the static scene model.')
     if model['partial']:
         note += ' Some display lists could not be decoded and are omitted.'
     return dict(media='model', vertices=vertices, triangles=len(faces), edges=sorted(edges),

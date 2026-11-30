@@ -343,11 +343,13 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     local_rnc = runtime_rnc_f3dlx_models.regions(image, snapshots, check=check, progress=progress)
     view_rnc = runtime_rnc_f3dlx_view.regions(image, snapshots, check=check, progress=progress)
     merged_rnc = _merge_f3dlx_models(local_rnc, view_rnc)
+    packed_frames = runtime_f3dlx_packed_frames.regions(image, snapshots, check=check, progress=progress)
     return (found + runtime_chunked_models.regions(image, snapshots, check=check, progress=progress)
-            + runtime_chunked_scene_models.regions(image, snapshots, check=check, progress=progress)
+            + runtime_chunked_scene_models.regions(image, snapshots, check=check, progress=progress,
+                                                   captures=packed_frames)
             + runtime_direct_models.regions(image, snapshots, check=check)
             + runtime_float_models.regions(image, snapshots, check=check)
-            + runtime_f3dlx_packed_frames.regions(image, snapshots, check=check, progress=progress)
+            + packed_frames
             + runtime_lzo_block_ci4.regions(image, snapshots, check=check, progress=progress)
             + runtime_indexed_archive_textures.regions(image, snapshots, check=check, progress=progress)
             + runtime_packed_tiles.regions(image, snapshots, check=check, progress=progress)
