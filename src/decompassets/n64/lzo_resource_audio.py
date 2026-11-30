@@ -157,7 +157,7 @@ def songs(image, banks, *, check=lambda: None):
                 samples=[dict(offset=start, size=packed, codec='Nintendo libmus',
                               label=f'Effect {i+1}' if effects else 'Song', preview_available=True)
                          for i in indices],
-                reason=(('The paired numbered effects resolve to a shared named validated wave bank. '
+                reason=(('The paired numbered filenames and validated streams suggest a shared wave bank. '
                          if shared else 'The named archive sequence resolves to its matching validated wave bank. ')
                         + 'Playback rate is inferred.'),
                 preview_settings=dict(format='auto', source='rom', offset=start)))
