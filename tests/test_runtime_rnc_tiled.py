@@ -82,10 +82,23 @@ def test_rejects_incomplete_or_unproven_runtime_images(case):
     assert not tiled.regions(image, [bytes(ram)])
 
 
-def test_rejects_ambiguous_or_corrupt_compressed_matches():
+def test_ambiguous_sources_are_previewable_and_explicit():
     image, ram, pixels, palette, _ = fixture()
-    assert not tiled.regions(image + image[16:], [ram])
-    assert not tiled.regions(bytes(16) + literal_block((pixels + palette) * 2), [ram])
+    duplicated = image + image[16:]
+    assets = tiled.regions(duplicated, [ram])
+    assert len(assets) == 2
+    for asset in assets:
+        assert len(asset['textures'][0]['source_candidates']) == 2
+        assert 'unknown' in n64.preview(duplicated, asset, {})['details']['note']
+    repeated = bytes(16) + literal_block((pixels + palette) * 2)
+    assets = tiled.regions(repeated, [ram])
+    assert len(assets) == 1 and len(assets[0]['textures'][0]['source_candidates']) == 2
+    assert 'unknown' in n64.preview(repeated, assets[0], {})['details']['note']
+
+
+def test_rejects_too_many_sources_and_corrupt_compressed_matches():
+    image, ram, _, _, _ = fixture()
+    assert not tiled.regions(image + image[16:] * 16, [ram])
     corrupted = bytearray(image)
     corrupted[-1] ^= 1
     assert not tiled.regions(bytes(corrupted), [ram])
