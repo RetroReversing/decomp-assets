@@ -34,3 +34,27 @@ def test_iguana_model_uses_loaded_vertex_indices():
     models.clear()
     iguana_textures.regions(fixture(bad_index=True),models=models)
     assert not models
+
+
+def test_iguana_model_locates_vertices_in_a_variable_sized_page():
+    data, _ = iguana_textures.unpack(fixture(), 0)
+    # Move the vertex and command payload to the second 4 KiB page and update
+    # both bounded directory offsets, keeping the vertex-cache commands intact.
+    vertices_at = 4096+16
+    old_vertices = 52
+    old_commands = old_vertices+3*14
+    old_directory = old_commands+11
+    moved = bytearray(data[:old_vertices] + bytes(vertices_at-old_vertices) + data[old_vertices:])
+    directory = old_directory+vertices_at-old_vertices
+    struct.pack_into('<I', moved, directory+52, vertices_at)
+    struct.pack_into('<I', moved, directory+56+52, vertices_at+3*14)
+    pages = [bytes(moved[i:i+4096]) for i in range(0, len(moved), 4096)]
+    packed = [literal_block(page)[18:] for page in pages]
+    payload = b''.join(page+bytes(len(page)%2) for page in packed)
+    image = struct.pack(f'>4sIIH4x{len(packed)}H', b'RNC\x81', len(moved), len(payload), len(packed),
+                        *(len(page) for page in packed))+payload
+    models = []
+    assert not iguana_textures.regions(image, models=models)
+    asset, = models
+    assert asset['offset'] == 18+2*len(packed)+len(packed[0])+(len(packed[0])%2)
+    assert preview(image, asset, {'mesh':0})['triangles'] == 1
