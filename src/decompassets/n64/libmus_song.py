@@ -146,7 +146,7 @@ def _track(data, start, end, waves, *, instruments=None, drums=b'', effects=Fals
     raise ValueError
 
 
-def song(data, waves):
+def song(data, waves, *, allow_single=False, allow_auxiliary=False):
     if len(data) < _HEADER.size:
         return None
     channels, notes, volume, bend, envelopes, drums = _HEADER.unpack_from(data)
@@ -155,8 +155,11 @@ def song(data, waves):
             or envelopes >= len(data)):
         return None
     tracks = [at for at, in struct.iter_unpack('>I', data[notes:volume]) if at]
-    if (len(tracks) < 2 or tracks != sorted(set(tracks)) or tracks[-1] >= len(data)
-            or tracks[0] < envelopes or (tracks[0]-envelopes)%7 or any(data[volume:envelopes])):
+    if (len(tracks) < (1 if allow_single else 2) or tracks != sorted(set(tracks)) or tracks[-1] >= len(data)
+            or tracks[0] < envelopes or not allow_auxiliary and (tracks[0]-envelopes)%7):
+        return None
+    auxiliary = [offset for offset, in struct.iter_unpack('>I', data[volume:envelopes]) if offset]
+    if auxiliary and (not allow_auxiliary or any(not envelopes <= offset < tracks[0] for offset in auxiliary)):
         return None
     events, tempos, loops, extent = [], [], 0, 0
     try:
@@ -696,7 +699,9 @@ def _play(image, asset, selection):
                     score = v1_song(raw, waves) if raw else None
                     break
         elif asset['layout'] == 'libmus-raw-song':
-            score = song(raw,waves)
+            if not asset.get('sequence_digest') or hashlib.sha256(raw).hexdigest() == asset['sequence_digest']:
+                score = song(raw,waves,allow_single=asset.get('allow_single',False),
+                             allow_auxiliary=asset.get('allow_auxiliary',False))
         else:
             try:
                 if asset.get('sequence_codec') == 'lzo1x':

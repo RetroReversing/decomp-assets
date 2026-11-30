@@ -15,6 +15,20 @@ def test_raw_music_tracks_are_bounded_and_resolve_waves():
     assert libmus_song.song(song[:-1], {1}) is None
 
 
+def test_named_raw_music_can_keep_bounded_uninterpreted_auxiliary_bytes():
+    first = bytes.fromhex('81 01 30 18 80')
+    second = bytes.fromhex('81 01 32 18 80')
+    song = struct.pack('>12I', 2, 24, 32, 40, 48, 48, 54, 54+len(first), 0, 0, 0, 0)+bytes(6)+first+second
+    assert libmus_song.song(song, {1}) is None
+    assert len(libmus_song.song(song, {1}, allow_auxiliary=True)['notes']) == 2
+    assert libmus_song.song(song[:-1], {1}, allow_auxiliary=True) is None
+    song = bytearray(song)
+    struct.pack_into('>I', song, 40, 50)
+    assert len(libmus_song.song(song, {1}, allow_auxiliary=True)['notes']) == 2
+    struct.pack_into('>I', song, 40, 54)
+    assert libmus_song.song(song, {1}, allow_auxiliary=True) is None
+
+
 def test_archive_selects_two_songs_against_their_sample_bank():
     from decompassets.n64 import lzari, ptr_audio
 
