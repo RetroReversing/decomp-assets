@@ -331,7 +331,14 @@ def preview(image, asset, selection):
             controls, cused, _ = rnc_b1_audio._read(image, asset['control'])
         else:
             raw, used = rnc.unpack_at(image, asset['offset'], max_output=2*1024*1024, max_packed=2*1024*1024)
-            controls, cused = rnc.unpack_at(image, asset['control'], max_output=2*1024*1024, max_packed=2*1024*1024)
+            try:
+                controls, cused = rnc.unpack_at(image, asset['control'], max_output=2*1024*1024,
+                                                max_packed=2*1024*1024)
+            except rnc.RncError:
+                # A checked player can link a standard score to a control
+                # graph whose RNC checksum covers its output instead.
+                from . import rnc_b1_audio
+                controls, cused, _ = rnc_b1_audio._read(image, asset['control'])
         wave, span = asset['table_offset'], asset['table_size']
         if (used != asset['size'] or hashlib.sha256(raw).hexdigest() != asset['digest']
                 or cused != asset['control_size'] or hashlib.sha256(controls).hexdigest() != asset['control_digest']
