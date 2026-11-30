@@ -58,7 +58,7 @@ def _mesh(data, entry):
     return start, end, faces
 
 
-def asset(image, data, offset, extent, *, check=lambda:None):
+def asset(image, data, offset, extent, *, chunk_bytes=8192, check=lambda:None):
     if data[:8] != b'!IgUaNa!':
         return None
     meshes = []
@@ -77,7 +77,7 @@ def asset(image, data, offset, extent, *, check=lambda:None):
         return None
     chunks = int.from_bytes(image[offset+12:offset+14], 'big')
     sizes = struct.unpack_from(f'>{chunks}H', image, offset+18)
-    page = first_vertex//8192
+    page = first_vertex//chunk_bytes
     start = offset+18+2*chunks+sum(size+(size%2) for size in sizes[:page])
     return dict(offset=start, size=sizes[page], container_offset=offset, container_size=extent,
                 label='Iguana QMesh models', kind='3d model', media='model', layout='iguana-qmesh',
