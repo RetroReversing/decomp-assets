@@ -95,6 +95,28 @@ def _deflate_candidates(image, check):
             yield at, min(len(image),at+formats.MAX_BYTES), 'deflate'
 
 
+def _merge_f3dlx_models(local, views):
+    """Keep local and captured view-space meshes selectable at one source offset."""
+    result = list(local)
+    indexed = {(asset['offset'], asset['size'], asset['digest']): asset for asset in result}
+    for asset in views:
+        existing = indexed.get((asset['offset'], asset['size'], asset['digest']))
+        if existing is None:
+            result.append(asset)
+            continue
+        def identity(mesh):
+            return mesh['data'], tuple(tuple(m) for m in mesh.get('matrices', ())), tuple(tuple(f) for f in mesh['faces'])
+        known = {identity(mesh) for mesh in existing['meshes']}
+        for mesh in asset['meshes']:
+            key = identity(mesh)
+            if key not in known:
+                existing['meshes'].append(dict(mesh, name=f"Captured view {len(existing['meshes'])+1}"))
+                known.add(key)
+        existing['vertices'] = sum(mesh['vertices'] for mesh in existing['meshes'])
+        existing['triangles'] = sum(mesh['triangles'] for mesh in existing['meshes'])
+    return result
+
+
 def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     """Find assets whose original or decoded data is corroborated by runtime RAM."""
     snapshots = list(snapshots)
@@ -303,12 +325,16 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         runtime_refpack_models,
         runtime_rnc_chunk_models,
         runtime_rnc_f3dlx_models,
+        runtime_rnc_f3dlx_view,
         runtime_rnc_scl_textures,
         runtime_sprite_streams,
         runtime_yay_graphics,
         runtime_zip_models,
         runtime_zlib_models,
     )
+    local_rnc = runtime_rnc_f3dlx_models.regions(image, snapshots, check=check, progress=progress)
+    view_rnc = runtime_rnc_f3dlx_view.regions(image, snapshots, check=check, progress=progress)
+    merged_rnc = _merge_f3dlx_models(local_rnc, view_rnc)
     return (found + runtime_chunked_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_direct_models.regions(image, snapshots, check=check)
             + runtime_float_models.regions(image, snapshots, check=check)
@@ -316,7 +342,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             + runtime_indexed_archive_textures.regions(image, snapshots, check=check, progress=progress)
             + runtime_packed_tiles.regions(image, snapshots, check=check, progress=progress)
             + runtime_rnc_chunk_models.regions(image, snapshots, check=check, progress=progress)
-            + runtime_rnc_f3dlx_models.regions(image, snapshots, check=check, progress=progress)
+            + merged_rnc
             + runtime_refpack_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_rnc_scl_textures.regions(image, snapshots, check=check, progress=progress)
             + runtime_sprite_streams.regions(image, snapshots, check=check, progress=progress)

@@ -1,0 +1,129 @@
+import struct
+
+import pytest
+
+from decompassets import formats
+from decompassets.n64 import runtime_rnc_f3dlx_view as view
+
+
+def vertex(x, y, z):
+    return struct.pack('>hhhHhhBBBB', x, y, z, 0, 0, 0, 255, 255, 255, 255)
+
+
+def matrix(ram, offset, translation):
+    values = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, *translation, 1]
+    for i, value in enumerate(values):
+        struct.pack_into('>h', ram, offset+2*i, value)
+
+
+def task(monkeypatch):
+    ram = bytearray(1024)
+    ram[:4] = b'\0\0\0\1'
+    points = [vertex(0, 0, 0), vertex(10, 0, 0), vertex(0, 10, 0), vertex(0, 0, 10)]
+    matrix(ram, 0x100, (0, 0, 0))
+    matrix(ram, 0x140, (5, 0, 0))
+    ram[0x180:0x1c0] = b''.join(points)
+    load_all = 0x04000000 | (4 << 10) | (4*16-1)
+    load_one = 0x04000000 | (2 << 17) | (1 << 10) | 15
+    commands = b''.join(struct.pack('>II', *x) for x in [
+        (0x01020040, 0x80000100), (load_all, 0x80000180),
+        (0x01020040, 0x80000140), (load_one, 0x800001a0),
+        (0xb1000204, 0x00000206), (0xb1000406, 0x00000602), (0xb8000000, 0)])
+    monkeypatch.setattr(view.runtime_task_textures, '_task_info', lambda _, at: (64, 1) if at == 0 else None)
+    monkeypatch.setattr(view.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: commands)
+    return ram, points
+
+
+def test_mixed_matrix_vertices_are_reconstructed_in_shared_view_space(monkeypatch):
+    ram, points = task(monkeypatch)
+    groups = view.observations([ram])
+    assert len(groups) == 1 and len(groups[0]) == 4
+    all_vertices = {item for face in groups[0] for item in face}
+    transformed = {view._point(*item) for item in all_vertices}
+    assert (5, 10, 0) in transformed
+    assert (0, 0, 10) in transformed
+    assert {item[0] for item in all_vertices} == set(points)
+
+
+def test_checked_resource_preview_rejects_changed_geometry(monkeypatch):
+    ram, points = task(monkeypatch)
+    image = bytearray(64)
+    image[:4] = b'RNC\x01'
+    struct.pack_into('>II', image, 4, 64, 1)
+    raw = b''.join(points)
+    monkeypatch.setattr(view.rnc, 'unpack_at', lambda *_args, **_kwargs: (raw, 19))
+    asset, = view.regions(bytes(image), [ram])
+    result = view.preview(bytes(image), asset, {'mesh': 0})
+    assert result['triangles'] == 4
+    assert (5, 10, 0) in result['vertices']
+    assert 'view-space' in result['note']
+    asset['meshes'][0]['matrices'][0] = [float('nan')]*16
+    with pytest.raises(formats.AssetError):
+        view.preview(bytes(image), asset, {'mesh': 0})
+
+
+def test_matrix_math_and_unsupported_transform_are_conservative(monkeypatch):
+    ram, _ = task(monkeypatch)
+    a, b = view._matrix(ram, 0x100), view._matrix(ram, 0x140)
+    assert view._multiply(a, b) == b
+    assert view._point(vertex(1, 2, 3), b) == (6, 2, 3)
+    assert view._matrix(ram, len(ram)-4) is None
+    struct.pack_into('>h', ram, 0x100+6, 1)  # non-affine last column
+    assert view._matrix(ram, 0x100) is None
+    assert view.observations([ram]) == []
+
+
+def test_quads_are_split_and_conditional_culling_is_not_guessed(monkeypatch):
+    ram, _ = task(monkeypatch)
+    old = view.runtime_task_textures._trace_f3dex1
+    original = old(None)
+    # Replace two TRI2 commands with two quads over the same mixed-matrix cache.
+    quad = struct.pack('>II', 0xb5000000, 0x00020406)
+    commands = original[:32] + quad*2 + original[48:]
+    monkeypatch.setattr(view.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: commands)
+    groups = view.observations([ram])
+    assert len(groups) == 1 and len(groups[0]) == 4
+    commands = original[:32] + struct.pack('>II', 0xbe000000, 0) + original[32:]
+    assert view.observations([ram]) == []
+
+
+def test_vertex_modification_invalidates_original_cache(monkeypatch):
+    ram, _ = task(monkeypatch)
+    old = view.runtime_task_textures._trace_f3dex1
+    original = old(None)
+    # A later triangle referring to a modified slot cannot use its original ROM coordinates.
+    commands = original[:32] + struct.pack('>II', 0xb2100004, 0) + original[32:]
+    monkeypatch.setattr(view.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: commands)
+    assert view.observations([ram]) == []
+
+
+def test_overlapping_local_and_view_meshes_remain_selectable(monkeypatch):
+    from decompassets.n64 import runtime_packed_graphics, runtime_rnc_f3dlx_models
+
+    ram, points = task(monkeypatch)
+    image = bytearray(64)
+    image[:4] = b'RNC\x01'
+    struct.pack_into('>II', image, 4, 64, 1)
+    monkeypatch.setattr(view.rnc, 'unpack_at', lambda *_args, **_kwargs: (b''.join(points), 19))
+    captured, = view.regions(bytes(image), [ram])
+    local = dict(captured, layout=runtime_rnc_f3dlx_models.LAYOUT, capture_schema=2,
+                 meshes=[dict(name='Local', data=b''.join(points).hex(), faces=[[0, 1, 2], [0, 2, 3], [0, 3, 1]],
+                              vertices=4, triangles=3, source_count=1)])
+    combined, = runtime_packed_graphics._merge_f3dlx_models([local], [captured, captured])
+    assert len(combined['meshes']) == 2
+    assert 'matrices' not in combined['meshes'][0] and 'matrices' in combined['meshes'][1]
+    result = runtime_rnc_f3dlx_models.preview(bytes(image), combined, {'mesh': 1})
+    assert result['triangles'] == 4 and 'view-space' in result['note']
+
+
+def test_matrix_push_multiply_and_pop_preserve_vertex_history(monkeypatch):
+    ram, _ = task(monkeypatch)
+    original = view.runtime_task_textures._trace_f3dex1(None)
+    # Push and multiply the translated matrix onto identity, then pop it.
+    commands = bytearray(original)
+    struct.pack_into('>I', commands, 16, 0x01040040)
+    commands = bytes(commands[:-8]) + struct.pack('>II', 0xbd000000, 0) + bytes(commands[32:48]) + bytes(commands[-8:])
+    monkeypatch.setattr(view.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: commands)
+    groups = view.observations([ram])
+    assert len(groups) == 2 and all(len(group) == 4 for group in groups)
+    assert all((5, 10, 0) in {view._point(*v) for face in group for v in face} for group in groups)
