@@ -238,3 +238,34 @@ def test_dean_program_requires_checked_compressed_codebooks():
     damaged = bytearray(image)
     damaged[4+12] ^= 1
     assert iguana_audio._dean_program(damaged, {b'last': (0, 4)}, lambda: None) is None
+
+
+def test_frontend_archive_pairs_named_music_only_when_one_bank_covers_it(monkeypatch):
+    image, _, base = fixture()
+    controls = bytearray(image[128:base])
+    for field in (4,44,80,84,128,132,136,144,148,152,272,296):
+        value, = struct.unpack_from('>I', controls, field)
+        struct.pack_into('>I', controls, field, 0x202000+value)
+    for flag in (34,67,142,158,265,289):
+        controls[flag] = 1
+    song = aligned(_sequence(bytes.fromhex('00 90 3c 60 18 00 ff 2f')))
+    group = struct.pack('>III', 1, 12, len(song)+12)+song
+    sound = struct.pack('>4I', 2, 16, 20, 20+len(group))+bytes(4)+group
+    members = [(b'bin/frontend.bin', aligned(literal_block(b'frontend'))),
+               (b'bin/ingame.bin', aligned(literal_block(b'ingame'))),
+               (b'sound/music.tbj', aligned(image[base:])),
+               (b'sound/music.ctj', aligned(controls)), (b'sound/sfx.fsd', sound)]
+    header = b''.join(struct.pack('>I', len(data))+name+b'\0' for name,data in members)+bytes.fromhex('ffffffff')
+    rom = aligned(header)+b''.join(data for _,data in members)
+    directory, = iguana_archive.directories(rom)
+    assert len(directory) == len(members)
+    assets = iguana_audio.regions(rom)
+    bank, = [item for item in assets if item['kind'] == 'audio']
+    sequence, = [item for item in assets if item['kind'] == 'music sequence']
+    assert sequence['confidence'] == 'inferred' and 'not established' in sequence['reason']
+    result = preview(rom, sequence, {'sample': 0})
+    assert wav(result)[0] == 22050 and 'bank is inferred' in result['details']['note']
+    damaged = bytearray(rom); start,_ = directory[b'bin/ingame.bin'];damaged[start+12] ^= 1
+    assert not list(iguana_archive.directories(damaged))
+    monkeypatch.setattr(iguana_audio, '_banks', lambda *_args, **_kwargs: [bank, dict(bank)])
+    assert not [item for item in iguana_audio.regions(rom) if item['kind'] == 'music sequence']
