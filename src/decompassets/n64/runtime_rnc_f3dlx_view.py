@@ -41,7 +41,46 @@ def _point(vertex, matrix):
     return tuple(x*matrix[i]+y*matrix[4+i]+z*matrix[8+i]+matrix[12+i] for i in range(3))
 
 
-def observations(snapshots, *, check=lambda: None):
+def _draw_materials(ram, trace):
+    """Collect fully resolved CI4 tiles with reproducible sampler settings."""
+    result, cache, total = {}, {}, 0
+    for item in display_lists._textures(trace, dict(start=0, end=len(trace)-8), draws_only=True):
+        width, height = item['width'], item['height']
+        address, size, palette = item['address'], item['bytes'], item.get('palette_address', -1)
+        if (item['fmt'] != 'ci4' or item.get('swapped') or item.get('palette_entries') != 16
+                or item.get('palette_space') != 128 or item['space'] != 128
+                or not 0 <= address <= len(ram)-size or not 0 <= palette <= len(ram)-32
+                or not 1 <= width <= 1024 or not 1 <= height <= 1024
+                or size != (width+1)//2*height or width & (width-1) or height & (height-1)
+                or item['shift_s'] or item['shift_t']):
+            continue
+        def wrap(mode, mask, extent):
+            if mode & 2 or not mask:
+                return 'clamp'
+            if 1 << mask != extent:
+                return None
+            return 'mirror' if mode & 1 else 'repeat'
+        s = wrap(item['wrap_s'], item['mask_s'], width)
+        t = wrap(item['wrap_t'], item['mask_t'], height)
+        if s is None or s != t:
+            continue  # The shared model viewer has one wrap mode for both axes.
+        identity = address, size, palette, width, height, item['palette_format'], s
+        if identity not in cache:
+            total += size+32
+            if len(cache) >= _MAX_RESOURCES or total > _MAX_RESOURCE:
+                return {}  # Leave geometry visible when the material capture exceeds its budget.
+            cache[identity] = (bytes(ram[address:address+size]), bytes(ram[palette:palette+32]), width, height,
+                               item['palette_format'], s)
+        key = cache[identity]
+        at = item['draw_at']
+        if at in result and result[at] != key:
+            result[at] = None
+        else:
+            result[at] = key
+    return result
+
+
+def observations(snapshots, *, check=lambda: None, include_materials=False):
     """Capture groups with triangles that combine different model-view matrices."""
     groups, total_faces = [], 0
     for ram in snapshots:
@@ -55,12 +94,15 @@ def observations(snapshots, *, check=lambda: None):
             trace = runtime_task_textures._trace_f3dex1(ram, info[0], check, resolve_vertices=True)
             if not trace:
                 continue
+            tiles = _draw_materials(ram, trace) if include_materials else {}
             segments, matrices, cache, faces = [None]*16, [None], {}, []
+            texture_scale, texture_generation = None, None
             valid = True
 
             def flush():
                 nonlocal faces, valid, total_faces
-                if valid and len(faces) >= 3 and len({m for face in faces for _, m in face}) > 1:
+                vertices = (vertex for face in faces for vertex in (face[0] if include_materials else face))
+                if valid and len(faces) >= 3 and len({vertex[1] for vertex in vertices}) > 1:
                     groups.append(faces)
                     total_faces += len(faces)
                 faces, valid = [], True
@@ -73,6 +115,10 @@ def observations(snapshots, *, check=lambda: None):
                     slot = ((word >> 8) & 0xffff)//4
                     if slot < 16:
                         segments[slot] = pointer & 0x1fffffff
+                elif op in (0xb6, 0xb7) and pointer & 0x40000:
+                    texture_generation = op == 0xb7
+                elif op == 0xbb:
+                    texture_scale = (pointer >> 16, pointer & 0xffff)
                 elif op == 1:
                     flush()
                     flags = (word >> 16) & 255
@@ -114,7 +160,8 @@ def observations(snapshots, *, check=lambda: None):
                         valid = False
                         continue
                     for i in range(count):
-                        cache[first+i] = (bytes(ram[address+16*i:address+16*(i+1)]), matrices[-1])
+                        vertex = (bytes(ram[address+16*i:address+16*(i+1)]), matrices[-1])
+                        cache[first+i] = vertex + (texture_scale, texture_generation) if include_materials else vertex
                 elif op in (0xb1, 0xb5, 0xbf):
                     if op != 0xb5 and pointer >> 24 or op == 0xbf and word & 0xffffff:
                         valid = False
@@ -129,7 +176,14 @@ def observations(snapshots, *, check=lambda: None):
                         if any(slot % 2 or slot//2 not in cache or cache[slot//2][1] is None for slot in slots):
                             valid = False
                         elif len(faces) < _MAX_FACES:
-                            faces.append(tuple(cache[slot//2] for slot in slots))
+                            face = tuple(cache[slot//2] for slot in slots)
+                            if include_materials:
+                                tile = tiles.get(index*8)
+                                if any(vertex[2] is None or vertex[3] is not False for vertex in face):
+                                    tile = None
+                                faces.append((face, tile))
+                            else:
+                                faces.append(face)
                         else:
                             valid = False
                 if len(groups) >= _MAX_GROUPS or total_faces >= _MAX_TOTAL_FACES:
@@ -142,9 +196,9 @@ def observations(snapshots, *, check=lambda: None):
 
 def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     candidates = []
-    for group in observations(snapshots, check=check):
-        vertices, indices, faces = [], {}, []
-        for face in group:
+    for group in observations(snapshots, check=check, include_materials=True):
+        vertices, indices, faces, tiles = [], {}, [], []
+        for face, tile in group:
             row = []
             for vertex in face:
                 if vertex not in indices:
@@ -153,11 +207,16 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                 row.append(indices[vertex])
             if len(set(row)) == 3:
                 faces.append(row)
-        if len(faces) >= 3 and runtime_zip_models._nonplanar([_point(*v) for v in vertices]):
-            candidates.append((vertices, faces))
+                tiles.append(tile)
+        if len(faces) >= 3 and runtime_zip_models._nonplanar([_point(v[0], v[1]) for v in vertices]):
+            candidates.append((vertices, faces, tiles))
     if not candidates:
         return []
-    wanted = {vertex for vertices, _ in candidates for vertex, _ in vertices}
+    wanted = {vertex[0] for vertices, _, _ in candidates for vertex in vertices}
+    wanted_tiles = {tile for _, _, tiles in candidates for tile in tiles if tile is not None}
+    if len(wanted_tiles) > _MAX_RESOURCES or sum(len(tile[0]) + len(tile[1]) for tile in wanted_tiles) > _MAX_RESOURCE:
+        wanted_tiles = set()
+    tile_matches = {tile: [] for tile in wanted_tiles}
     matches, resources = [[] for _ in candidates], {}
     pos = expanded = checked = 0
     while (pos := image.find(b'RNC\x01', pos)) >= 0:
@@ -180,25 +239,55 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         if not checked % 128:
             progress(dict(phase='Checking transformed model sources', done=start, total=len(image)))
         present = runtime_rnc_chunk_models._present_vertices(raw, wanted, check)
-        for i, (vertices, _) in enumerate(candidates):
-            if matches[i] is not None and all(vertex in present for vertex, _ in vertices):
+        for i, (vertices, _, _) in enumerate(candidates):
+            if matches[i] is not None and all(vertex[0] in present for vertex in vertices):
                 matches[i].append(start)
                 if len(matches[i]) > _MAX_SOURCES:
                     matches[i] = None
+        for tile, found in tile_matches.items():
+            if found is None:
+                continue
+            needle = tile[0] + tile[1]
+            at = raw.find(needle)
+            while at >= 0:
+                found.append((start, at))
+                if len(found) > _MAX_SOURCES:
+                    tile_matches[tile] = None
+                    break
+                at = raw.find(needle, at+1)
         resources[start] = used, hashlib.sha256(raw).hexdigest()
     by_source = {}
-    for (vertices, faces), sources in zip(candidates, matches):
+    for (vertices, faces, tiles), sources in zip(candidates, matches):
         if sources is None:
             continue
-        data = b''.join(vertex for vertex, _ in vertices).hex()
-        matrices = [matrix for _, matrix in vertices]
-        key = data, tuple(matrices), tuple(tuple(face) for face in faces)
+        data = b''.join(vertex[0] for vertex in vertices).hex()
+        matrices = [vertex[1] for vertex in vertices]
+        scales = [vertex[2] if vertex[3] is False else None for vertex in vertices]
+        materials, material_indices, face_materials = [], {}, []
+        for tile in tiles:
+            found = tile_matches.get(tile)
+            if not found:
+                face_materials.append(None)
+                continue
+            if tile not in material_indices:
+                if len(materials) >= 32:
+                    face_materials.append(None)
+                    continue
+                source, offset = found[0]
+                size, digest = resources[source]
+                material_indices[tile] = len(materials)
+                materials.append(dict(source=source, size=size, digest=digest, offset=offset,
+                                      width=tile[2], height=tile[3], palette_format=tile[4],
+                                      wrap=tile[5], source_count=len(found)))
+            face_materials.append(material_indices[tile])
+        key = data, tuple(matrices), tuple(scales), tuple(tuple(face) for face in faces), tuple(tiles)
         for source in sources:
             meshes = by_source.setdefault(source, [])
             if any(mesh['_key'] == key for mesh in meshes):
                 continue
             meshes.append(dict(_key=key, name=f'Mesh {len(meshes)+1}', data=data, matrices=matrices,
-                               faces=faces, vertices=len(vertices), triangles=len(faces), source_count=len(sources)))
+                               faces=faces, uv_scales=scales, materials=materials, face_materials=face_materials,
+                               vertices=len(vertices), triangles=len(faces), source_count=len(sources)))
             if len(meshes) > _MAX_GROUPS or len(by_source) > _MAX_RESOURCES:
                 return []
     result = []
@@ -233,14 +322,54 @@ def preview(image, asset, selection):
         faces = mesh['faces']
         if len(faces) > _MAX_FACES or any(len(f) != 3 or any(type(i) is not int or not 0 <= i < len(vertices) for i in f) for f in faces):
             raise ValueError
+        sources = mesh.get('materials', [])
+        scales = mesh.get('uv_scales', [None]*len(vertices))
+        face_materials = mesh.get('face_materials', [None]*len(faces))
+        if len(sources) > 32 or len(scales) != len(vertices) or len(face_materials) != len(faces):
+            raise ValueError
+        materials, budget = [], 0
+        for source in sources:
+            texture, texture_used = rnc.unpack_at(image, source['source'], max_output=_MAX_RESOURCE,
+                                                  max_packed=_MAX_RESOURCE)
+            if texture_used != source['size'] or hashlib.sha256(texture).hexdigest() != source['digest']:
+                raise ValueError
+            width, height, offset = source['width'], source['height'], source['offset']
+            if (type(width) is not int or type(height) is not int or type(offset) is not int
+                    or not 1 <= width <= 1024 or not 1 <= height <= 1024 or offset < 0
+                    or source['wrap'] not in ('clamp', 'mirror', 'repeat')):
+                raise ValueError
+            options = dict(format='ci4', width=width, height=height, offset=offset,
+                           palette_offset=offset+(width+1)//2*height, palette_format=source['palette_format'])
+            payload = formats.preview(texture, options)['data_url']
+            budget += len(payload)
+            if budget > 16*1024*1024:
+                raise ValueError
+            materials.append(dict(name=f'CI4 {width}×{height}', state='linked', image=payload, wrap=source['wrap']))
+        surfaces = []
+        for face, material in zip(faces, face_materials):
+            uv = [[0, 0] for _ in face]
+            if material is not None:
+                if type(material) is not int or not 0 <= material < len(materials):
+                    raise ValueError
+                source = sources[material]
+                for i, vertex in enumerate(face):
+                    scale = scales[vertex]
+                    if (not isinstance(scale, (list, tuple)) or len(scale) != 2
+                            or any(type(s) is not int or not 0 <= s <= 65535 for s in scale)):
+                        raise ValueError
+                    s, t = struct.unpack_from('>hh', data, 16*vertex+8)
+                    uv[i] = [s*(65536 if scale[0] == 65535 else scale[0])/(65536*32*source['width']),
+                             t*(65536 if scale[1] == 65535 else scale[1])/(65536*32*source['height'])]
+            surfaces.append(dict(indices=face, uv=uv, colors=[[255, 255, 255, 255] for _ in face], material=material))
     except (KeyError, TypeError, ValueError, rnc.RncError):
         raise formats.AssetError('The captured model is invalid or changed. Scan ROM Explorer again.') from None
     edges = {tuple(sorted((face[i], face[(i+1)%3]))) for face in faces for i in range(3)}
-    note = 'Captured view-space geometry; materials and animation are not reconstructed.'
+    note = 'Captured view-space geometry; only verified texture bindings are shown. Lighting and animation are not reconstructed.'
     if mesh.get('source_count', 1) > 1:
         note += ' The captured mesh also matches other compressed resources; its source is unknown.'
+    if any(source.get('source_count', 1) > 1 for source in sources):
+        note += ' Some captured textures match multiple compressed resources; their sources are unknown.'
     return dict(media='model', vertices=vertices, triangles=len(faces), edges=sorted(edges),
                 points=sorted({i for face in faces for i in face}),
-                surfaces=[dict(indices=face, uv=[[0, 0]]*3, colors=[[255, 255, 255, 255]]*3, material=None) for face in faces],
-                materials=[], details=dict(format=asset['label'], vertices=len(vertices), triangles=len(faces)),
+                surfaces=surfaces, materials=materials, details=dict(format=asset['label'], vertices=len(vertices), triangles=len(faces)),
                 note=note, settings=dict(asset['preview_settings'], mesh=index))

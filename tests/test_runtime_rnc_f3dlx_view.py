@@ -127,3 +127,52 @@ def test_matrix_push_multiply_and_pop_preserve_vertex_history(monkeypatch):
     groups = view.observations([ram])
     assert len(groups) == 2 and all(len(group) == 4 for group in groups)
     assert all((5, 10, 0) in {view._point(*v) for face in group for v in face} for group in groups)
+
+
+def test_materials_require_checked_texture_source_and_known_uv_state(monkeypatch):
+    ram, points = task(monkeypatch)
+    point = bytearray(points[0])
+    struct.pack_into('>hh', point, 8, 64, -32)
+    points[0] = bytes(point)
+    ram[0x180:0x190] = points[0]
+    original = view.runtime_task_textures._trace_f3dex1(None)
+    state = struct.pack('>IIII', 0xb6000000, 0x40000, 0xbb000001, 0x80008000)
+    monkeypatch.setattr(view.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: state + original)
+    pixels, palette = bytes([0x12]*8), bytes(range(32))
+    tile = (pixels, palette, 4, 4, 'rgba5551-be', 'repeat')
+    monkeypatch.setattr(view, '_draw_materials', lambda *_: {48: tile, 56: tile})
+    image = bytearray(128)
+    for at in (0, 64):
+        image[at:at+4] = b'RNC\x01'
+        struct.pack_into('>II', image, at+4, 64, 1)
+    contents = {0: b''.join(points), 64: pixels+palette}
+    monkeypatch.setattr(view.rnc, 'unpack_at', lambda _image, at, **_kwargs: (contents[at], 19))
+    asset, = view.regions(bytes(image), [ram])
+    result = view.preview(bytes(image), asset, {'mesh': 0})
+    assert len(result['materials']) == 1
+    assert result['materials'][0]['image'].startswith('data:image/png;base64,')
+    assert all(surface['material'] == 0 for surface in result['surfaces'])
+    origin = result['vertices'].index((0, 0, 0))
+    assert any(surface['uv'][surface['indices'].index(origin)] == [0.25, -0.125]
+               for surface in result['surfaces'] if origin in surface['indices'])
+    contents[64] = pixels+bytes(32)
+    with pytest.raises(formats.AssetError):
+        view.preview(bytes(image), asset, {'mesh': 0})
+    # Generated texture coordinates cannot be derived from the packed vertices.
+    contents[64] = pixels+palette
+    generated = struct.pack('>IIII', 0xb7000000, 0x40000, 0xbb000001, 0x80008000)
+    monkeypatch.setattr(view.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: generated + original)
+    asset, = view.regions(bytes(image), [ram])
+    assert not asset['meshes'][0]['materials']
+
+
+def test_merging_local_and_view_models_keeps_material_variants():
+    from decompassets.n64 import runtime_packed_graphics
+
+    common = dict(data='a', matrices=[[1, 0]], faces=[[0, 1, 2]], vertices=3, triangles=1,
+                  uv_scales=[[32768, 32768]], face_materials=[0])
+    local = dict(offset=1, size=2, digest='same', meshes=[], vertices=0, triangles=0)
+    first = dict(local, meshes=[dict(common, materials=[dict(source=10)])])
+    second = dict(local, meshes=[dict(common, materials=[dict(source=20)])])
+    result, = runtime_packed_graphics._merge_f3dlx_models([local], [first, second, first])
+    assert [m['materials'][0]['source'] for m in result['meshes']] == [10, 20]
