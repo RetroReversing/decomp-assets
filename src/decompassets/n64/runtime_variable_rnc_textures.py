@@ -1,6 +1,7 @@
 """Task-reached indexed textures in variable-sized chunked RNC resources."""
 import hashlib
 import struct
+from collections import defaultdict
 
 from .. import formats, rnc
 from . import runtime_rnc_task_ci4
@@ -55,7 +56,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             raw = rnc.unpack_chunked(image, block, check=check)
         except rnc.RncError:
             continue
-        textures = []
+        grouped = defaultdict(list)
         for pixels, palette, width, height, palette_format in captures:
             check()
             if palette_format not in ('rgba5551-be', 'ia16'):
@@ -63,26 +64,32 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             offset = raw.find(pixels)
             if offset < 0 or raw.find(pixels, offset+1) >= 0 or not _record(raw, offset, pixels, palette):
                 continue
-            textures.append(dict(width=width, height=height, offset=offset, palette_offset=offset+len(pixels)+8,
+            index = offset // block['chunk_bytes']
+            grouped[index].append(dict(width=width, height=height, offset=offset, palette_offset=offset+len(pixels)+8,
                 palette_format=palette_format, frames=1, palettes=1, palette_entries=[16],
                 digest=hashlib.sha256(pixels+palette).hexdigest(),
                 levels=[dict(width=width, height=height, offset=0)],
                 preview_settings=dict(format='ci4', width=width, height=height, offset=offset,
                                       palette_offset=offset+len(pixels)+8, palette_format=palette_format)))
-        if textures:
-            first, end = textures[0], block['end']
-            result.append(dict(offset=start, size=end-start, kind='image', media='image', layout=LAYOUT,
+        if grouped:
+            end = block['end']
+            digest = hashlib.sha256(image[start:end]).hexdigest()
+            for index, textures in sorted(grouped.items()):
+                first = textures[0]
+                chunk, packed = block['chunks'][index]
+                result.append(dict(offset=chunk, size=packed+(packed & 1), stream=start, stream_size=end-start,
+                kind='image', media='image', layout=LAYOUT,
                 label='Captured CI4 textures · chunked RNC resource', confidence='validated',
-                digest=hashlib.sha256(image[start:end]).hexdigest(), textures=textures, texture_count=len(textures),
+                digest=digest, textures=textures, texture_count=len(textures),
                 format='ci4', width=first['width'], height=first['height'], frames=1, palettes=1,
-                preview_settings=dict(source='rom', format='auto', offset=start),
+                preview_settings=dict(source='rom', format='auto', offset=chunk),
                 reason=('The complete captured pixels and palette match a bounded record in a chunked RNC resource.')))
     return result
 
 
 def preview(image, asset, selection):
     try:
-        start, size = asset['offset'], asset['size']
+        start, size = asset['stream'], asset['stream_size']
         if (type(start) is not int or type(size) is not int or not 0 < size <= len(image)-start
                 or start < 0 or hashlib.sha256(image[start:start+size]).hexdigest() != asset['digest']):
             raise ValueError
@@ -97,6 +104,9 @@ def preview(image, asset, selection):
                 or pal != offset+((width+1)//2)*height+8 or offset < 24 or pal+32 > block['size']
                 or item['palette_format'] not in ('rgba5551-be', 'ia16')):
             raise ValueError
+        chunk, packed = block['chunks'][offset // block['chunk_bytes']]
+        if asset['offset'] != chunk or asset['size'] != packed+(packed & 1):
+            raise ValueError
         record = rnc.unpack_chunked(image, block, offset-24, pal+32)
         pixels, palette = record[24:pal-offset+24-8], record[-32:]
         if not _record(record, 24, pixels, palette) or hashlib.sha256(pixels+palette).hexdigest() != item['digest']:
@@ -106,5 +116,5 @@ def preview(image, asset, selection):
     result = formats.preview(pixels+palette, dict(format='ci4', width=width, height=height, offset=0,
         palette_offset=len(pixels), palette_format=item['palette_format']))
     result['details']['note'] = asset['reason']
-    result['settings'] = dict(source='rom', format='auto', offset=start, texture=index)
+    result['settings'] = dict(source='rom', format='auto', offset=asset['offset'], texture=index)
     return result

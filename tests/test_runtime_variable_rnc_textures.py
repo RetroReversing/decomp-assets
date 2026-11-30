@@ -67,3 +67,17 @@ def test_unconfirmed_or_ambiguous_records_are_not_exposed(monkeypatch):
     ambiguous = bytearray(image)
     struct.pack_into('>H', ambiguous, 12, 2)
     assert textures.layout(bytes(ambiguous), 0) is None
+
+
+def test_textures_are_grouped_by_their_compressed_chunk(monkeypatch):
+    image, raw, pixels, palette = fixture(monkeypatch)
+    other = bytes(range(64, 96))
+    n = len(other)
+    record = struct.pack('>6I', 2, 16, n+24, n+64, n, 1)+other+struct.pack('>2I', 32, 1)+palette
+    raw[16384:16384+len(record)] = record
+    captures = [(pixels, palette, 8, 8, 'rgba5551-be'), (other, palette, 8, 8, 'rgba5551-be')]
+    monkeypatch.setattr(textures.runtime_rnc_task_ci4, 'observations', lambda *_args, **_kwargs: captures)
+    assets = textures.regions(image, [b'capture'])
+    assert len(assets) == 2 and assets[0]['offset'] != assets[1]['offset']
+    assert [asset['texture_count'] for asset in assets] == [1, 1]
+    assert all(textures.preview(image, asset, {'texture': 0})['media'] == 'image' for asset in assets)
