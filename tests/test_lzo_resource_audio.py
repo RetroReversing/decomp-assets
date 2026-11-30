@@ -92,3 +92,29 @@ def test_named_texture_rejects_wrong_dimensions_or_incomplete_palette():
     data = header+bytes(8)+bytes(510)
     image, _ = archive([(b'image.wms', data, _literal(data), 4)])
     assert not lzo_resource_textures.regions(image)
+
+
+def test_named_multiplane_image_shows_color_and_discloses_the_unrendered_plane():
+    header = b'wn\x02\x04' + struct.pack('>3I', 19, 2, 2) + bytes(16)
+    data = header + bytes.fromhex('f80107c1003fffff') + bytes.fromhex('1234')
+    image, _ = archive([(b'image.wms', data, _literal(data), 4)])
+    asset, = lzo_resource_textures.regions(image)
+    result = lzo_resource_textures.preview(image, asset, {})
+    assert result['data_url'].startswith('data:image/png;base64,')
+    assert 'not rendered' in result['details']['note']
+    truncated = header+data[32:-1]
+    broken, _ = archive([(b'image.wms', truncated, _literal(truncated), 4)])
+    assert not lzo_resource_textures.regions(broken)
+
+
+@pytest.mark.parametrize('flag,mode,pixels', [(17, 'I4', b'\x12\x34'), (24, 'I8', b'\x12\x34\x56\x78')])
+def test_named_intensity_image_accepts_aligned_padding(flag, mode, pixels):
+    header = b'wn\x02\x04' + struct.pack('>3I', flag, 2, 2) + bytes(16)
+    data = header+pixels+bytes(-len(pixels) % 8)
+    image, _ = archive([(b'image.wms', data, _literal(data), 4)])
+    asset, = lzo_resource_textures.regions(image)
+    assert asset['preview_settings']['display_format'] == mode
+    result = lzo_resource_textures.preview(image, asset, {})
+    assert result['data_url'].startswith('data:image/png;base64,')
+    if flag == 17:
+        assert 'transparency' in result['details']['note']
