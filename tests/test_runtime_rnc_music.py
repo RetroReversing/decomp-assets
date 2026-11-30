@@ -83,3 +83,60 @@ def test_music_preview_rechecks_all_resource_digests(monkeypatch):
     asset['control_digest'] = digest(b'changed')
     with pytest.raises(formats.AssetError):
         music.preview(image, asset, {'sample': 1})
+
+
+def test_active_player_links_relocated_bank_and_live_tracks():
+    controls = bytearray(256)
+    struct.pack_into('>I', controls, 4, 128)
+    struct.pack_into('>HHIIIII', controls, 128, 3, 0, 44100, 0, 32, 48, 64)
+    ram = bytearray(2048)
+    ram[256:512] = controls
+    struct.pack_into('>H', ram, 256+128+2, 0x100)
+    struct.pack_into('>III', ram, 256+128+12, 0x80000120, 0x80000130, 0x80000140)
+    struct.pack_into('>I', ram, 600, 0x80000180)
+    struct.pack_into('>I', ram, 612, 0x80000300)
+    struct.pack_into('>II', ram, 636, 0x80000320, 0x80000340)
+    ranges = [(0x80000300, 0x80000400)]
+    assert music.player_link(ram, ranges, controls)
+    struct.pack_into('>I', ram, 636, 0x80000500)
+    assert not music.player_link(ram, ranges, controls)
+    struct.pack_into('>I', ram, 636, 0x80000320)
+    struct.pack_into('>I', ram, 256+128+16, 0x80000134)
+    assert not music.player_link(ram, ranges, controls)
+
+
+def test_chunked_score_checks_page_count_and_extent(monkeypatch):
+    raw = blocks([bytes(8), blocks([sequence(60), sequence(62)])])
+    image = bytearray(64)
+    image[:4] = b'RNC\x81'
+    struct.pack_into('>IIH', image, 4, len(raw), 20, 1)
+    monkeypatch.setattr(rnc, 'chunked', lambda *_args, **_kwargs: dict(end=30))
+    monkeypatch.setattr(rnc, 'unpack_chunked', lambda *_args, **_kwargs: raw)
+    assert music._chunked_score(bytes(image), 0) == (raw, 30)
+    struct.pack_into('>H', image, 12, 2)
+    assert music._chunked_score(bytes(image), 0) is None
+    struct.pack_into('>H', image, 12, 1)
+    struct.pack_into('>I', image, 8, 100)
+    assert music._chunked_score(bytes(image), 0) is None
+
+
+def test_chunked_music_preview_checks_all_sources(monkeypatch):
+    from decompassets.n64 import audio, compact_midi_render, rnc_b1_audio
+
+    data = blocks([bytes(8), blocks([sequence(60), sequence(62)])])
+    controls = b'B1'+bytes(64)
+    image = bytes(range(128))
+    digest = lambda value: hashlib.sha256(value).hexdigest()
+    asset = dict(chunked=True, offset=1, size=19, digest=digest(data), control=2, control_size=20,
+                 control_digest=digest(controls), table_offset=32, table_size=32,
+                 table_digest=digest(image[32:64]), sequences=music.score_rows(data),
+                 preview_settings=dict(source='rom', format='auto', offset=1))
+    monkeypatch.setattr(music, '_chunked_score', lambda *_args, **_kwargs: (data, 19))
+    monkeypatch.setattr(rnc_b1_audio, '_read', lambda *_args: (controls, 20, []))
+    monkeypatch.setattr(audio, 'bank', lambda *_args, **_kwargs: dict(programs={}, instrument_counts={0: 1}))
+    monkeypatch.setattr(compact_midi_render, 'render', lambda *_args, **_kwargs:
+                        (bytes(16), dict(mixed_notes=0, skipped_notes=1, truncated=False)))
+    assert music.preview(image, asset, {'sample': 1})['details']['sample'] == 1
+    asset['digest'] = digest(b'damaged page')
+    with pytest.raises(formats.AssetError):
+        music.preview(image, asset, {'sample': 1})
