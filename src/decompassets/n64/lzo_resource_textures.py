@@ -1,4 +1,5 @@
 """Checked row-major images in named LZO cartridge resources."""
+import base64
 import hashlib
 import struct
 
@@ -10,6 +11,8 @@ _REASON = ('The named resource, LZO extent, stored dimensions and exact pixel/pa
            'The row-major pixel and RGBA5551 palette interpretations are inferred.')
 _MULTIPLANE_REASON = ('The checked resource contains a 16-bit color plane followed by a four-bit plane. '
                       'The color interpretation is inferred; the other plane is not rendered.')
+_ALPHA_REASON = ('The checked four-bit plane agrees with the color plane transparency bit. '
+                 'It is rendered as inferred alpha; the color interpretation is also inferred.')
 _INTENSITY4_REASON = ('The resource has a complete four-bit plane without a stored palette. '
                       'Intensity is inferred; its original transparency is not established.')
 _MAX_EXPANDED = 64 * 1024 * 1024
@@ -40,6 +43,21 @@ def _layout(data):
     return options
 
 
+def _alpha_plane(data, options):
+    width, height = options['width'], options['height']
+    offset = 32+((width*height*2+7)&~7)
+    row = (width+1)//2
+    alpha = bytearray()
+    for y in range(height):
+        for x in range(width):
+            value = data[offset+y*row+x//2]
+            value = value >> 4 if x % 2 == 0 else value & 15
+            if not data[32+2*(y*width+x)+1] & 1 and value:
+                return None
+            alpha.append(value*17)
+    return alpha
+
+
 def regions(image, *, check=lambda: None, progress=lambda _: None):
     result = []
     expanded = 0
@@ -55,8 +73,10 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
                 continue
             if used != packed or len(data) != size or not (options := _layout(data)):
                 continue
-            reason = {17: _INTENSITY4_REASON, 19: _MULTIPLANE_REASON}.get(
-                int.from_bytes(data[4:8], 'big'), _REASON)
+            flag = int.from_bytes(data[4:8], 'big')
+            reason = {17: _INTENSITY4_REASON, 19: _MULTIPLANE_REASON}.get(flag, _REASON)
+            if flag == 19 and _alpha_plane(data, options) is not None:
+                reason = _ALPHA_REASON
             result.append(dict(offset=start, size=packed, kind='image', media='image',
                                label='Named compressed texture', confidence='validated', layout=LAYOUT,
                                reason=reason, decoded_size=size, decoded_digest=hashlib.sha256(data).hexdigest(),
@@ -78,8 +98,19 @@ def preview(image, asset, selection):
             or hashlib.sha256(data).hexdigest() != asset['decoded_digest']
             or not (options := _layout(data))):
         raise formats.AssetError('The compressed texture changed. Rescan ROM Explorer.')
-    result = formats.preview(data, options)
-    result['details']['note'] = {17: _INTENSITY4_REASON, 19: _MULTIPLANE_REASON}.get(
-        int.from_bytes(data[4:8], 'big'), _REASON)
+    flag = int.from_bytes(data[4:8], 'big')
+    alpha = _alpha_plane(data, options) if flag == 19 else None
+    if alpha is None:
+        result = formats.preview(data, options)
+        reason = {17: _INTENSITY4_REASON, 19: _MULTIPLANE_REASON}.get(flag, _REASON)
+    else:
+        pixels, details = formats.texture_pixels(data, options)
+        pixels = bytearray(pixels)
+        pixels[3::4] = alpha
+        png = formats._png(options['width'], options['height'], pixels)
+        result = dict(media='image', mime='image/png', details=details,
+                      data_url='data:image/png;base64,'+base64.b64encode(png).decode('ascii'))
+        reason = _ALPHA_REASON
+    result['details']['note'] = reason
     result['settings'] = dict(asset['preview_settings'])
     return result
