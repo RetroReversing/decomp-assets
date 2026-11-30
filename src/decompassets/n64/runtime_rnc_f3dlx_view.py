@@ -105,7 +105,7 @@ def observations(snapshots, *, check=lambda: None, include_materials=False, incl
                 continue
             tiles = _draw_materials(ram, trace) if include_materials else {}
             segments, matrices, cache, faces = [None]*16, [None], {}, []
-            texture_scale, texture_generation = None, None
+            texture_scale, texture_generation, lighting, fog = None, None, None, None
             valid = True
 
             def flush():
@@ -130,8 +130,13 @@ def observations(snapshots, *, check=lambda: None, include_materials=False, incl
                     slot = ((word >> 8) & 0xffff)//4
                     if slot < 16:
                         segments[slot] = pointer & 0x1fffffff
-                elif op in (0xb6, 0xb7) and pointer & 0x40000:
-                    texture_generation = op == 0xb7
+                elif op in (0xb6, 0xb7):
+                    if pointer & 0x40000:
+                        texture_generation = op == 0xb7
+                    if pointer & 0x20000:
+                        lighting = op == 0xb7
+                    if pointer & 0x10000:
+                        fog = op == 0xb7
                 elif op == 0xbb:
                     texture_scale = (pointer >> 16, pointer & 0xffff)
                 elif op == 1:
@@ -176,7 +181,8 @@ def observations(snapshots, *, check=lambda: None, include_materials=False, incl
                         continue
                     for i in range(count):
                         vertex = (bytes(ram[address+16*i:address+16*(i+1)]), matrices[-1])
-                        cache[first+i] = vertex + (texture_scale, texture_generation) if include_materials else vertex
+                        cache[first+i] = (vertex + (texture_scale, texture_generation, lighting is False and fog is False)
+                                          if include_materials else vertex)
                 elif op in (0xb1, 0xb5, 0xbf):
                     if op != 0xb5 and pointer >> 24 or op == 0xbf and word & 0xffffff:
                         valid = False
@@ -288,6 +294,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         data = b''.join(vertex[0] for vertex in vertices).hex()
         matrices = [vertex[1] for vertex in vertices]
         scales = [vertex[2] if vertex[3] is False else None for vertex in vertices]
+        color_flags = [vertex[4] for vertex in vertices]
         materials, material_indices, face_materials = [], {}, []
         for tile in tiles:
             variants = tile_matches.get(tile)
@@ -313,13 +320,14 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             face_materials.append(material_indices[tile])
         if len(set(matrices)) == 1 and not materials:
             continue  # Existing local meshes already cover untextured single-matrix geometry.
-        key = data, tuple(matrices), tuple(scales), tuple(tuple(face) for face in faces), tuple(tiles)
+        key = data, tuple(matrices), tuple(scales), tuple(color_flags), tuple(tuple(face) for face in faces), tuple(tiles)
         for source in sources:
             meshes = by_source.setdefault(source, [])
             if any(mesh['_key'] == key for mesh in meshes):
                 continue
             meshes.append(dict(_key=key, name=f'Mesh {len(meshes)+1}', data=data, matrices=matrices,
-                               faces=faces, uv_scales=scales, materials=materials, face_materials=face_materials,
+                               faces=faces, uv_scales=scales, color_flags=color_flags,
+                               materials=materials, face_materials=face_materials,
                                vertices=len(vertices), triangles=len(faces), source_count=len(sources)))
             if len(meshes) > _MAX_GROUPS or len(by_source) > _MAX_RESOURCES:
                 return []
@@ -357,8 +365,10 @@ def preview(image, asset, selection):
             raise ValueError
         sources = mesh.get('materials', [])
         scales = mesh.get('uv_scales', [None]*len(vertices))
+        colors = mesh.get('color_flags', [False]*len(vertices))
         face_materials = mesh.get('face_materials', [None]*len(faces))
-        if len(sources) > 32 or len(scales) != len(vertices) or len(face_materials) != len(faces):
+        if (len(sources) > 32 or len(scales) != len(vertices) or len(face_materials) != len(faces)
+                or len(colors) != len(vertices) or any(type(flag) is not bool for flag in colors)):
             raise ValueError
         materials, budget = [], 0
         for source in sources:
@@ -404,7 +414,9 @@ def preview(image, asset, selection):
                     s, t = struct.unpack_from('>hh', data, 16*vertex+8)
                     uv[i] = [s*(65536 if scale[0] == 65535 else scale[0])/(65536*32*source['width']),
                              t*(65536 if scale[1] == 65535 else scale[1])/(65536*32*source['height'])]
-            surfaces.append(dict(indices=face, uv=uv, colors=[[255, 255, 255, 255] for _ in face], material=material))
+            surfaces.append(dict(indices=face, uv=uv,
+                                 colors=[list(data[16*i+12:16*i+16]) if colors[i] else [255, 255, 255, 255]
+                                         for i in face], material=material))
     except (KeyError, TypeError, ValueError, rnc.RncError):
         raise formats.AssetError('The captured model is invalid or changed. Scan ROM Explorer again.') from None
     edges = {tuple(sorted((face[i], face[(i+1)%3]))) for face in faces for i in range(3)}
@@ -415,7 +427,10 @@ def preview(image, asset, selection):
         note += ' Some captured textures match multiple compressed resources; their sources are unknown.'
     if any('captured_palette' in source for source in sources):
         note += ' Some palette colours were captured at runtime and differ from the source resource.'
+    if any(colors):
+        note += ' Vertex colours are shown where captured lighting and fog were disabled.'
     return dict(media='model', vertices=vertices, triangles=len(faces), edges=sorted(edges),
                 points=sorted({i for face in faces for i in face}),
-                surfaces=surfaces, materials=materials, details=dict(format=asset['label'], vertices=len(vertices), triangles=len(faces)),
+                surfaces=surfaces, materials=materials, has_vertex_colors=any(colors),
+                details=dict(format=asset['label'], vertices=len(vertices), triangles=len(faces)),
                 note=note, settings=dict(asset['preview_settings'], mesh=index))
