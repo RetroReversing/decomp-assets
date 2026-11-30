@@ -45,6 +45,10 @@ def test_full_resource_matching_discloses_ambiguity_and_checks_preview(monkeypat
     result = model.preview(bytes(image), assets[0], {'mesh': 0})
     assert result['triangles'] == 3
     assert 'source is unknown' in result['note']
+    del assets[0]['capture_schema']
+    with pytest.raises(formats.AssetError, match='new scan'):
+        model.preview(bytes(image), assets[0], {'mesh': 0})
+    assets[0]['capture_schema'] = 2
     assets[0]['digest'] = 'changed'
     with pytest.raises(formats.AssetError):
         model.preview(bytes(image), assets[0], {'mesh': 0})
