@@ -309,3 +309,31 @@ def test_frontend_archive_exposes_named_dean_commentary():
     assets = [item for item in iguana_audio.regions(rom) if item.get('layout') == 'iguana-dean']
     assert len(assets) == 2
     assert all(wav(preview(rom, item, {}))[0] == 9450 for item in assets)
+
+
+def test_frontend_commentary_uses_unique_checked_trailing_program():
+    payload = bytes(12) + b'\x80\0' + bytes(2)
+    clip = aligned(struct.pack('>III', 9450, 2, len(payload)) + payload)
+    clips = struct.pack('>III', 2, 12, 12 + len(clip)) + clip * 2
+    members = [(b'bin/frontend.bin', aligned(literal_block(b'frontend'))),
+               (b'bin/ingame.bin', aligned(literal_block(b'ingame'))),
+               (b'audio/music.tbl', b'wave'), (b'audio/music.ctl', b'ctrl'),
+               (b'audio/pbpsfx.rax', clips)]
+    header = b''.join(struct.pack('>I', len(data)) + name + b'\0' for name, data in members)
+    archive = aligned(header + bytes.fromhex('ffffffff')) + b''.join(data for _, data in members)
+    archive = aligned(archive)
+    program = _image(padding=8, bias=0x100000)
+    packed = bytearray(literal_block(program))
+    packed[14] ^= 1  # A stale packed checksum is safe only if the output checksum still verifies.
+    image = archive + bytes(64) + packed
+    clips = [item for item in iguana_audio.regions(image) if item.get('layout') == 'iguana-dean']
+    assert len(clips) == 2 and all(item['samples'][0]['preview_available'] for item in clips)
+    assert wav(preview(image, clips[0], {}))[0] == 9450
+
+    corrupt = bytearray(image)
+    corrupt[len(archive)+64+12] ^= 1
+    assert all(not item['samples'][0]['preview_available'] for item in iguana_audio.regions(corrupt)
+               if item.get('layout') == 'iguana-dean')
+    ambiguous = image + bytes(-len(image) % 4) + packed
+    assert all(not item['samples'][0]['preview_available'] for item in iguana_audio.regions(ambiguous)
+               if item.get('layout') == 'iguana-dean')

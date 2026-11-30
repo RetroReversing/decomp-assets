@@ -253,6 +253,37 @@ def _dean_program(image, directory, check):
     return dict(offset=at, packed=packed, anchor=anchor, books=books, digest=hashlib.sha256(program).hexdigest())
 
 
+def _trailing_dean_codebooks(image, directory, check):
+    """Find one checksum-verified program with decoder tables after a frontend archive."""
+    if b'bin/frontend.bin' not in directory or b'audio/pbpsfx.rax' not in directory:
+        return None
+    start = max(end for _, end in directory.values())
+    limit = min(len(image), start + 4*1024*1024)
+    candidates = []
+    count = 0
+    for hit in re.finditer(rb'RNC\x01', image[start:limit]):
+        check()
+        count += 1
+        if count > 128:
+            return None
+        at = start + hit.start()
+        if at % 4 or at+18 > len(image):
+            continue
+        size = 18 + int.from_bytes(image[at+8:at+12], 'big')
+        if not 18 < size <= 4*1024*1024 or at+size > len(image):
+            continue
+        try:
+            program = iguana_archive.unpack_program(bytes(image[at:at+size]))
+        except rnc.RncError:
+            continue
+        anchor = dean_codec.table_offset(program, linked_program=True)
+        if anchor is not None:
+            candidates.append(((at, at+size), anchor))
+            if len(candidates) > 1:
+                return None
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def regions(image, *, check=lambda:None, progress=lambda _:None):
     assets = []
     for directory in iguana_archive.directories(image,check=check):
@@ -311,6 +342,8 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
             book = dean_codec.table_offset(image)
             linked_program = book is None
             program_span = directory.get(b'code.bin')
+            if book is None and not program_span and (trailing := _trailing_dean_codebooks(image, directory, check)):
+                program_span, book = trailing
             if book is None and program_span and program_span[1]-program_span[0]<=rnc.MAX_OUTPUT:
                 try:
                     program = iguana_archive.unpack_program(bytes(image[slice(*program_span)]))
