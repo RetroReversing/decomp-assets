@@ -265,7 +265,47 @@ def test_frontend_archive_pairs_named_music_only_when_one_bank_covers_it(monkeyp
     assert sequence['confidence'] == 'inferred' and 'not established' in sequence['reason']
     result = preview(rom, sequence, {'sample': 0})
     assert wav(result)[0] == 22050 and 'bank is inferred' in result['details']['note']
+    names = {b'sound/music.tbj': b'audio/music.tbl', b'sound/music.ctj': b'audio/music.ctl',
+             b'sound/sfx.fsd': b'audio/sfx.fsd'}
+    alternate = [(names.get(name, name), data) for name, data in members]
+    alt_header = b''.join(struct.pack('>I', len(data)) + name + b'\0' for name, data in alternate)
+    alt_rom = aligned(alt_header + bytes.fromhex('ffffffff')) + b''.join(data for _, data in alternate)
+    alt_sequence, = [item for item in iguana_audio.regions(alt_rom) if item['kind'] == 'music sequence']
+    assert alt_sequence['confidence'] == 'inferred'
+    assert wav(preview(alt_rom, alt_sequence, {'sample': 0}))[0] == 22050
     damaged = bytearray(rom); start,_ = directory[b'bin/ingame.bin'];damaged[start+12] ^= 1
     assert not list(iguana_archive.directories(damaged))
     monkeypatch.setattr(iguana_audio, '_banks', lambda *_args, **_kwargs: [bank, dict(bank)])
     assert not [item for item in iguana_audio.regions(rom) if item['kind'] == 'music sequence']
+
+
+def test_frontend_directory_accepts_audio_pair_and_two_byte_members():
+    frontend = literal_block(b'frontend')
+    frontend += bytes(len(frontend) % 2)
+    ingame = literal_block(b'ingame')
+    ingame += bytes(len(ingame) % 2)
+    members = [(b'bin/frontend.bin', frontend), (b'bin/ingame.bin', ingame),
+               (b'audio/music.tbl', b'wave'), (b'audio/music.ctl', b'ctrl')]
+    header = b''.join(struct.pack('>I', len(data)) + name + b'\0' for name, data in members)
+    rom = header + bytes.fromhex('ffffffff') + b''.join(data for _, data in members)
+    directory, = iguana_archive.directories(rom)
+    assert len(directory) == len(members)
+    assert not list(iguana_archive.directories(rom.replace(b'audio/music.tbl', b'other/music.tbl')))
+    damaged = bytearray(rom)
+    damaged[directory[b'bin/ingame.bin'][0] + 12] ^= 1
+    assert not list(iguana_archive.directories(damaged))
+
+
+def test_frontend_archive_exposes_named_dean_commentary():
+    payload = bytes(12) + b'\x80\0' + bytes(2)
+    clip = aligned(struct.pack('>III', 9450, 2, len(payload)) + payload)
+    clips = struct.pack('>III', 2, 12, 12 + len(clip)) + clip * 2
+    members = [(b'bin/frontend.bin', aligned(literal_block(b'frontend'))),
+               (b'bin/ingame.bin', aligned(literal_block(b'ingame'))),
+               (b'audio/music.tbl', b'wave'), (b'audio/music.ctl', b'ctrl'),
+               (b'audio/pbpsfx.rax', clips), (b'books.bin', aligned(_image(padding=16)))]
+    header = b''.join(struct.pack('>I', len(data)) + name + b'\0' for name, data in members)
+    rom = aligned(header + bytes.fromhex('ffffffff')) + b''.join(data for _, data in members)
+    assets = [item for item in iguana_audio.regions(rom) if item.get('layout') == 'iguana-dean']
+    assert len(assets) == 2
+    assert all(wav(preview(rom, item, {}))[0] == 9450 for item in assets)

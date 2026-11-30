@@ -41,6 +41,15 @@ def test_archive_audio_requires_directory_controls_and_sample_frames():
     assert not sized_archive_audio.regions(image[:-1])
 
 
+def test_archive_audio_accepts_forward_slash_audio_directory():
+    image = _archive().replace(b'~audio~\\', b'audio/')
+    banks = sized_archive_audio.regions(image)
+    assert len(banks) == 2 and all(len(bank['samples']) == 2 for bank in banks)
+    rate, samples = wav(audio.preview(image, banks[0], {'sample': 0}))
+    assert rate == 22050 and any(samples)
+    assert not sized_archive_audio.regions(image.replace(b'audio/Music.tbl', b'other/Music.tbl'))
+
+
 def test_archive_dean_uses_exact_payload_size_from_its_marker():
     image, _, table = fixture()
     bank = bytearray(image[128:table])

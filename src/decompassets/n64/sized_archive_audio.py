@@ -5,8 +5,9 @@ import struct
 from ..formats import AssetError
 from . import audio, dean_codec
 
-_ANCHOR = re.compile(rb'~audio~\\music\.ctl\x00', re.I)
+_ANCHOR = re.compile(rb'(?:~audio~|audio)[\\/]music\.ctl\x00', re.I)
 _NAME = re.compile(rb'[!-~]{1,120}\x00')
+_PREFIXES = (b'~audio~/', b'audio/')
 _MAX_DIRECTORY = 128 * 1024
 _MAX_FILES = 1024
 
@@ -40,7 +41,7 @@ def _directory(image, start, anchor):
             return None
         spans[name] = (cursor, cursor + size)
         cursor += size
-    if b'~audio~/music.ctl' not in spans or b'~audio~/music.tbl' not in spans:
+    if not any(prefix + b'music.ctl' in spans and prefix + b'music.tbl' in spans for prefix in _PREFIXES):
         return None
     return len(entries), spans
 
@@ -67,8 +68,11 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
     result = []
     codebooks = dean_codec.table_offset(image)
     for directory in directories(image, check=check):
-        start, end = directory[b'~audio~/music.ctl']
-        wave, wave_end = directory[b'~audio~/music.tbl']
+        prefix = next((p for p in _PREFIXES if p + b'music.ctl' in directory and p + b'music.tbl' in directory), None)
+        if prefix is None:
+            continue
+        start, end = directory[prefix + b'music.ctl']
+        wave, wave_end = directory[prefix + b'music.tbl']
         if end - start < 20 or int.from_bytes(image[start:start + 4], 'big') != 2:
             continue
         _, first, zero, second, _ = struct.unpack_from('>5I', image, start)
