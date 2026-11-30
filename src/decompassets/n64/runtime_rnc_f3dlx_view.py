@@ -80,9 +80,18 @@ def _draw_materials(ram, trace):
     return result
 
 
-def observations(snapshots, *, check=lambda: None, include_materials=False):
-    """Capture groups with triangles that combine different model-view matrices."""
-    groups, total_faces = [], 0
+def observations(snapshots, *, check=lambda: None, include_materials=False, include_single=False):
+    """Capture mixed-matrix groups and optionally single-matrix textured groups."""
+    groups, singles, total_faces, single_faces = [], [], 0, 0
+
+    def collected():
+        result, count = list(groups[:_MAX_GROUPS]), total_faces
+        for group in singles:
+            if len(result) >= _MAX_GROUPS or count+len(group) > _MAX_TOTAL_FACES:
+                break
+            result.append(group)
+            count += len(group)
+        return result
     for ram in snapshots:
         at = 0
         while (at := ram.find(b'\0\0\0\1', at)) >= 0:
@@ -100,11 +109,17 @@ def observations(snapshots, *, check=lambda: None, include_materials=False):
             valid = True
 
             def flush():
-                nonlocal faces, valid, total_faces
+                nonlocal faces, valid, total_faces, single_faces
                 vertices = (vertex for face in faces for vertex in (face[0] if include_materials else face))
-                if valid and len(faces) >= 3 and len({vertex[1] for vertex in vertices}) > 1:
+                mixed = len({vertex[1] for vertex in vertices}) > 1
+                textured = include_single and include_materials and any(tile is not None for _, tile in faces)
+                if valid and len(faces) >= 3 and mixed:
                     groups.append(faces)
                     total_faces += len(faces)
+                elif (valid and len(faces) >= 3 and textured and len(singles) < _MAX_GROUPS
+                      and single_faces+len(faces) <= _MAX_TOTAL_FACES):
+                    singles.append(faces)
+                    single_faces += len(faces)
                 faces, valid = [], True
 
             for index, (word, pointer) in enumerate(struct.iter_unpack('>II', trace)):
@@ -187,16 +202,16 @@ def observations(snapshots, *, check=lambda: None, include_materials=False):
                         else:
                             valid = False
                 if len(groups) >= _MAX_GROUPS or total_faces >= _MAX_TOTAL_FACES:
-                    return groups[:_MAX_GROUPS]
+                    return collected()
             flush()
             if len(groups) >= _MAX_GROUPS or total_faces >= _MAX_TOTAL_FACES:
-                return groups[:_MAX_GROUPS]
-    return groups
+                return collected()
+    return collected()
 
 
 def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     candidates = []
-    for group in observations(snapshots, check=check, include_materials=True):
+    for group in observations(snapshots, check=check, include_materials=True, include_single=True):
         vertices, indices, faces, tiles = [], {}, [], []
         for face, tile in group:
             row = []
@@ -296,6 +311,8 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                 if not exact:
                     materials[-1]['captured_palette'] = tile[1].hex()
             face_materials.append(material_indices[tile])
+        if len(set(matrices)) == 1 and not materials:
+            continue  # Existing local meshes already cover untextured single-matrix geometry.
         key = data, tuple(matrices), tuple(scales), tuple(tuple(face) for face in faces), tuple(tiles)
         for source in sources:
             meshes = by_source.setdefault(source, [])
