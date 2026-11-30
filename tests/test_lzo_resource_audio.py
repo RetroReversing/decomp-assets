@@ -111,6 +111,28 @@ def test_numbered_effect_pair_resolves_only_a_valid_shared_bank():
     assert not lzo_resource_audio.songs(image, lzo_resource_audio.regions(image))
 
 
+def test_song_bank_table_requires_consistent_pointer_rows():
+    image = bytearray(256)
+    strings = [b'one', b'two', b'three', b'four', b'first', b'second']
+    locations = {}
+    at = 4
+    for name in strings:
+        locations[name] = at
+        image[at:at+len(name)] = name
+        at += (len(name)+4)//4*4
+    for index, name in enumerate(strings[:4]):
+        bank = strings[4+index%2]
+        struct.pack_into('>4I', image, 96+16*index, 0x80000000+locations[name],
+                         *([0x80000000+locations[bank]]*3))
+    directory = {name+b'.bin': (0, 0, 0, 4) for name in strings[:4]}
+    directory.update({name+b'.ptr': (index+1, 0, 0, 4) for index, name in enumerate(strings[4:])})
+    banks = {1: {}, 2: {}}
+    matches = lzo_resource_audio._song_banks(image, directory, banks, lambda: None)
+    assert matches == {name: strings[4+index%2] for index, name in enumerate(strings[:4])}
+    image[96+16*2+15] ^= 1
+    assert not lzo_resource_audio._song_banks(image, directory, banks, lambda: None)
+
+
 @pytest.mark.parametrize('flag,pixels,palette,format_name', [
     (0, bytes([0, 1, 1, 0]), bytes.fromhex('0001ffff')+bytes(508), 'ci8'),
     (8, bytes.fromhex('f80107c1003fffff'), b'', 'rgba5551-be'),
