@@ -48,6 +48,79 @@ def archive(extra=()):
     return bytes(payload), entries
 
 
+def legacy_archive(texture, extra=()):
+    files = [(b'a.wms', texture, _literal(texture), 4)]
+    files.extend((f'file{i}.bin'.encode(), b'abcd', b'abcd', 5) for i in range(7))
+    files.extend(extra)
+    size = 16+len(files)*48
+    payload = bytearray(struct.pack('>4I', size, size, len(files), 0)) + bytes(size-16)
+    for index, (name, decoded, data, kind) in enumerate(files):
+        payload.extend(bytes(-len(payload) % 8))
+        at = 16+index*48
+        payload[at:at+32] = name.ljust(32, b'\0')
+        struct.pack_into('>4I', payload, at+32, len(decoded), len(payload), kind, len(data))
+        payload.extend(data)
+    return bytes(payload)
+
+
+def test_legacy_raw_songs_require_repeated_named_bank_records():
+    original = fixture(pcm=True, loop=True)
+    control = original[64:64+ptr_audio.bank(original, 64)['size']]
+    track = bytes.fromhex('81 00 00 18 80')
+    song = struct.pack('>12I', 2, 24, 32, 40, 48, 48, 48, 0, 0, 0, 0, 0)+track
+    assert libmus_song.song(song, {0}) is None
+    assert libmus_song.song(song, {0}, allow_single=True)['channels'] == 1
+    extras = [(b'bank.ptr', control, control, 5), (b'bank.wbk', original[320:], original[320:], 5)]
+    extras.extend((f'song{i}.bin'.encode(), song, song, 5) for i in range(4))
+    prefix = bytearray(0x200)
+    names = [b'bank', *(f'song{i}'.encode() for i in range(4)), *(f'label{i}'.encode() for i in range(4))]
+    offsets = {}
+    at = 0x20
+    for name in names:
+        offsets[name] = at
+        prefix[at:at+len(name)] = name
+        at += (len(name)+4)//4*4
+    for i in range(4):
+        struct.pack_into('>4I', prefix, 0x100+i*16, 0x80000000+offsets[f'label{i}'.encode()],
+                         0x80000000+offsets[b'bank'], 0x80000000+offsets[f'song{i}'.encode()], 8)
+    header = struct.pack('>16I', 0, 0, 2, 2, 0, 0, 3, 24, 0, 0, 1, 1, 0, 0, 0x3f800000, 0x3f800000)
+    image = bytes(prefix)+legacy_archive(header+bytes(8), extras)
+    banks = lzo_resource_audio.regions(image)
+    assert len(banks) == 1 and any(wav(ptr_audio.preview(image, banks[0], {'sample': 0}))[2])
+    songs = lzo_resource_audio.songs(image, banks)
+    assert len(songs) == 4
+    assert all(any(wav(libmus_song.preview(image, asset, {'sample': 0}))[2]) for asset in songs)
+    broken = bytearray(image)
+    broken[songs[0]['offset']+1] ^= 1
+    with pytest.raises(AssetError):
+        libmus_song.preview(broken, songs[0], {'sample': 0})
+    broken = bytearray(image)
+    broken[0x100+12] = 1
+    assert not lzo_resource_audio.songs(broken, banks)
+
+
+@pytest.mark.parametrize('flag,mode,pixels,palette,alpha', [
+    (0, 'CI8', b'\x00\x01\x01\x00\x01\x00', bytes.fromhex('0001ffff')+bytes(508), b''),
+    (21, 'CI8', b'\x00\x01\x01\x00\x01\x00', bytes.fromhex('0001ffff')+bytes(508), bytes.fromhex('0f80 1230')),
+    (22, 'CI4', bytes.fromhex('0110 1000'), bytes.fromhex('0001ffff')+bytes(28), bytes.fromhex('0f80 1230')),
+])
+def test_legacy_resource_directory_and_indexed_images(flag, mode, pixels, palette, alpha):
+    header = struct.pack('>16I', 0, 0, 3, 2, 0, 0, 3, flag, 0, 0, 1, 1, 0, 0, 0x3f800000, 0x3f800000)
+    data = header+pixels+bytes(-len(pixels) % 8)+palette+alpha
+    image = legacy_archive(data)
+    directory, = lzo_resource_audio.directories(image)
+    assert len(directory) == 8
+    asset, = lzo_resource_textures.regions(image)
+    assert asset['preview_settings']['display_format'] == mode
+    result = lzo_resource_textures.preview(image, asset, {})
+    assert result['data_url'].startswith('data:image/png;base64,')
+    if alpha:
+        assert 'inferred alpha' in result['details']['note']
+    broken = bytearray(image)
+    broken[8:12] = (7).to_bytes(4, 'big')
+    assert not list(lzo_resource_audio.directories(broken))
+
+
 def test_named_lzo_control_and_wave_pair_are_bounded_and_playable():
     image, entries = archive()
     bank, = lzo_resource_audio.regions(image)

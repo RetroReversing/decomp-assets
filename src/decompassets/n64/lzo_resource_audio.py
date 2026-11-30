@@ -11,6 +11,7 @@ _HEADER = b'fs\x02\x05'
 _NAME = re.compile(rb'[A-Za-z0-9_./-]{1,23}')
 _MAX_FILES = 4096
 _MAX_FILE = 4 * 1024 * 1024
+_MAX_RAW_FILE = 16 * 1024 * 1024
 
 
 def directories(image, *, check=lambda: None):
@@ -47,6 +48,43 @@ def directories(image, *, check=lambda: None):
         else:
             if table-previous <= 7:
                 yield files
+    yield from _legacy_directories(image, check)
+
+
+def _legacy_directories(image, check):
+    """Read the earlier directory with an inline table and 32-byte names."""
+    first_name = re.compile(rb'(?<![A-Za-z0-9_./-])[A-Za-z0-9_./-]{1,27}\.wms\0')
+    for match in first_name.finditer(image):
+        check()
+        base = match.start()-16
+        if base < 0 or base % 8:
+            continue
+        table_size, repeated, count, _ = struct.unpack_from('>4I', image, base)
+        if (not 8 <= count <= _MAX_FILES or table_size != repeated or table_size != 16+count*48
+                or base+table_size > len(image)):
+            continue
+        files = {}
+        previous = table_size
+        for i in range(count):
+            if i % 64 == 0:
+                check()
+            at = base+16+i*48
+            raw = bytes(image[at:at+32])
+            name = raw.split(b'\0', 1)[0]
+            if not re.fullmatch(rb'[A-Za-z0-9_./-]{1,31}', name) or b'\0' not in raw:
+                break
+            name = name.lower()
+            unpacked, offset, kind, packed = struct.unpack_from('>4I', image, at+32)
+            limit = _MAX_RAW_FILE if kind == 5 else _MAX_FILE
+            if (name in files or kind not in (4, 5) or not 0 < packed <= limit
+                    or not 0 < unpacked <= limit or offset % 8 or offset < previous
+                    or offset-previous > 7 or base+offset+packed > len(image)
+                    or kind == 5 and packed != unpacked):
+                break
+            files[name] = (base+offset, packed, unpacked, kind)
+            previous = offset+packed
+        else:
+            yield files
 
 
 def regions(image, *, check=lambda: None, progress=lambda _: None):
@@ -54,7 +92,7 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
     budget = [ptr_audio.MAX_FRAME_CHECKS]
     for directory in directories(image, check=check):
         for name, (start, packed, size, kind) in directory.items():
-            if not name.endswith(b'.ptr') or kind != 4 or size > ptr_audio.MAX_CONTROL:
+            if not name.endswith(b'.ptr') or kind not in (4, 5) or size > ptr_audio.MAX_CONTROL:
                 continue
             check()
             waves = directory.get(name[:-4]+b'.wbk')
@@ -64,10 +102,13 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
             if wave_kind != 5 or image[wave:wave+16] != ptr_audio.WAVES:
                 continue
             try:
-                control, used = lzo1x.unpack(image[start:start+packed], limit=ptr_audio.MAX_CONTROL)
-                if used != packed or len(control) != size:
-                    continue
-                info = ptr_audio.bank(control, 0, check=check)
+                if kind == 4:
+                    control, used = lzo1x.unpack(image[start:start+packed], limit=ptr_audio.MAX_CONTROL)
+                    if used != packed or len(control) != size:
+                        continue
+                    info = ptr_audio.bank(control, 0, check=check)
+                else:
+                    info = ptr_audio.bank(image, start, check=check)
             except (ValueError, audio.BankError):
                 continue
             if (info['size'] != size
@@ -75,16 +116,18 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
                     or not ptr_audio.fits(image, info, wave, budget, check)):
                 continue
             samples = [dict(s, offset=wave+s['relative_offset']) for s in info['samples']]
-            result.append(dict(
+            asset = dict(
                 offset=start, size=packed, label='Named libmus sample bank', kind='audio', media='audio',
                 audio_kind='libmus sample bank', confidence='validated', samples=samples,
                 sample_count=len(samples), table_offset=wave, table_confidence='matching named archive member',
                 rate_basis='Editable preview rate; not stored in the bank',
                 reason='Named archive members, decoded pointer graph, bounded wave extents and ADPCM frames agree. '
                        'The bank stores no rate; playback uses an editable preview rate.',
-                compressed_control=(start, packed), control_codec='lzo1x',
-                control_digest=hashlib.sha256(control).hexdigest(),
-                preview_settings=dict(format='auto', source='rom', offset=start)))
+                preview_settings=dict(format='auto', source='rom', offset=start))
+            if kind == 4:
+                asset.update(compressed_control=(start, packed), control_codec='lzo1x',
+                             control_digest=hashlib.sha256(control).hexdigest())
+            result.append(asset)
     return result
 
 
@@ -134,6 +177,73 @@ def _song_banks(image, directory, banks, check):
     return {song: next(iter(names)) for song, names in matches.items() if len(names) == 1}
 
 
+def _legacy_songs(image, directory, banks, check):
+    """Tie raw songs to raw banks through repeated named pointer records."""
+    from . import libmus_song
+
+    songs = {name[:-4] for name, entry in directory.items() if name.endswith(b'.bin') and entry[3] == 5}
+    names = {name[:-4] for name, entry in directory.items()
+             if name.endswith(b'.ptr') and entry[3] == 5 and entry[0] in banks}
+    if not songs or len(songs) > 128 or len(names) > 128:
+        return []
+    positions = {}
+    for name in songs | names:
+        check()
+        positions[name] = list(itertools.islice((m.start() for m in re.finditer(re.escape(name+b'\0'), image)
+                              if m.start() % 4 == 0 and (not m.start() or image[m.start()-1] == 0)), 8))
+    differences = {}
+    for song in songs:
+        for bank in names:
+            for a in positions[bank]:
+                for b in positions[song]:
+                    differences.setdefault(b-a, []).append((song, bank, a))
+    rows = {}
+    for match in re.finditer(rb'[\x80\x81]...[\x80\x81]...\0\0\0\x08', image, re.DOTALL):
+        at = match.start()
+        if at < 4 or at % 4:
+            continue
+        bank_ptr, song_ptr = struct.unpack_from('>2I', image, at)
+        label_ptr = int.from_bytes(image[at-4:at], 'big')
+        if any(not 0x80000000 <= ptr < 0x80800000 for ptr in (bank_ptr, song_ptr, label_ptr)):
+            continue
+        for song, bank, offset in differences.get(song_ptr-bank_ptr, ()):
+            base = offset-(bank_ptr & 0xffffff)
+            label = base+(label_ptr & 0xffffff)
+            if (not 0 <= label < len(image) or label % 4
+                    or not re.match(rb'[A-Za-z0-9_./-]{1,23}\0', image[label:label+24])):
+                continue
+            rows.setdefault((base, bank), []).append((at, song))
+    matches = {}
+    for (_, bank), entries in rows.items():
+        if len({song for _, song in entries}) < 4 or max(at for at, _ in entries)-min(at for at, _ in entries) > 0x1000:
+            continue
+        for _, song in entries:
+            matches.setdefault(song, set()).add(bank)
+    result = []
+    for song, candidates in sorted(matches.items()):
+        if len(candidates) != 1:
+            continue
+        bank_name = next(iter(candidates))
+        start, size, _, _ = directory[song+b'.bin']
+        bank = banks[directory[bank_name+b'.ptr'][0]]
+        raw = image[start:start+size]
+        score = libmus_song.song(raw, {sample['instrument'] for sample in bank['samples']},
+                                allow_single=True, allow_auxiliary=True)
+        if score is None:
+            continue
+        result.append(dict(offset=start, size=size, kind='music sequence', media='audio',
+            audio_kind='indexed sample directory', control=bank['offset'], table_offset=bank['table_offset'],
+            sequence_digest=hashlib.sha256(raw).hexdigest(), allow_single=True, allow_auxiliary=True,
+            layout='libmus-raw-song',
+            confidence='validated', label='Named libmus song', channels=score['channels'],
+            notes=len(score['notes']), loops=score['loops'],
+            samples=[dict(offset=start, size=size, codec='Nintendo libmus', label='Song', preview_available=True)],
+            reason='Named pointer records and the validated tracks suggest this wave bank. '
+                   'Auxiliary bytes are not interpreted and playback rate is inferred.',
+            preview_settings=dict(format='auto', source='rom', offset=start)))
+    return result
+
+
 def songs(image, banks, *, check=lambda: None):
     """Resolve sequences against named banks and checked shared effect banks."""
     from . import libmus_song
@@ -142,6 +252,7 @@ def songs(image, banks, *, check=lambda: None):
     result = []
     for directory in directories(image, check=check):
         song_banks = _song_banks(image, directory, by_offset, check)
+        result.extend(_legacy_songs(image, directory, by_offset, check))
         for name, (start, packed, size, kind) in directory.items():
             if not name.endswith((b'.bin', b'.bfx')) or kind != 4 or size > libmus_song._MAX_BYTES:
                 continue
