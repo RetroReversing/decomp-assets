@@ -94,6 +94,23 @@ def test_named_effects_skip_empty_tracks_without_shifting_selection():
     assert any(wav(libmus_song.preview(image, asset, {'sample': 0}))[2])
 
 
+def test_numbered_effect_pair_resolves_only_a_valid_shared_bank():
+    track = bytes.fromhex('81 00 00 18 80')
+    raw = struct.pack('>8I', 1, 1, 1, 0, 0, 32+len(track), 32, 100)+track+struct.pack('>H', 0)
+    original = fixture()
+    control = original[64:64+ptr_audio.bank(original, 64)['size']]
+    extras = [(b'pair3.bfx', raw, _literal(raw), 4), (b'pair4.bfx', raw, _literal(raw), 4),
+              (b'pair34.ptr', control, _literal(control), 4),
+              (b'pair34.wbk', original[320:], original[320:], 5)]
+    image, _ = archive(extras)
+    assets = lzo_resource_audio.songs(image, lzo_resource_audio.regions(image))
+    assert len(assets) == 2
+    assert all('shared' in asset['reason'] for asset in assets)
+    assert all(any(wav(libmus_song.preview(image, asset, {'sample': 0}))[2]) for asset in assets)
+    image, _ = archive(extras[:1]+extras[2:])
+    assert not lzo_resource_audio.songs(image, lzo_resource_audio.regions(image))
+
+
 @pytest.mark.parametrize('flag,pixels,palette,format_name', [
     (0, bytes([0, 1, 1, 0]), bytes.fromhex('0001ffff')+bytes(508), 'ci8'),
     (8, bytes.fromhex('f80107c1003fffff'), b'', 'rgba5551-be'),
