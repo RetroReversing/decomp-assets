@@ -287,10 +287,10 @@ def _play(image, asset, selection):
         bank['corroborated'] = True
     if not audio._fits(image, bank, base, [audio.MAX_HEADER_CHECKS], lambda: None):
         raise formats.AssetError('The UV music bank failed sample validation. Rescan ROM Explorer.')
-    return render_sequence(image, asset, index, bank, base)
+    return render_sequence(image, asset, index, bank, base, start_seconds=selection.get('start_seconds', 0))
 
 
-def render_sequence(image, asset, index, bank, base, *, book_image=None):
+def render_sequence(image, asset, index, bank, base, *, book_image=None, start_seconds=0):
     row = asset['sequences'][index]
     start, size = row['offset'], row['size']
     end = asset['offset']+asset['size']
@@ -301,11 +301,11 @@ def render_sequence(image, asset, index, bank, base, *, book_image=None):
     pcm, stats = compact_midi_render.render(image, base, division, events,
                                             note_voices(events, bank['programs'],
                                                         instrument_count=bank['instrument_counts'][0]),
-                                            book_image=book_image)
+                                            book_image=book_image, start_seconds=start_seconds)
     payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2,
                                               rate=compact_midi_render.RATE, length=len(pcm)))
     details.update(stats, format='Nintendo compact MIDI', sample=index,
                    note='Single-pass sample-backed preview. Envelopes and bends during held notes can differ.')
     return dict(media='audio', mime='audio/wav', details=details,
                 data_url='data:audio/wav;base64,'+base64.b64encode(payload).decode(),
-                settings={**asset['preview_settings'], 'sample':index})
+                settings={**asset['preview_settings'], 'sample':index, 'start_seconds':stats['start_seconds']})

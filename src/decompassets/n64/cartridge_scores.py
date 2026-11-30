@@ -313,7 +313,8 @@ def preview(image, asset, selection):
     tempo = [Event(0, 0xff, tuple((500_000).to_bytes(4, 'big')))]
     for _, voice in voices:
         voice['table_offset'] = source[voice['bank']][1]
-    pcm, stats = compact_midi_render.render(image, source[0][1], _CLOCK, tempo, voices, label='Cartridge score')
+    pcm, stats = compact_midi_render.render(image, source[0][1], _CLOCK, tempo, voices, label='Cartridge score',
+                                            start_seconds=selection.get('start_seconds', 0))
     wav, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2, rate=compact_midi_render.RATE,
                                          length=len(pcm)))
     details.update(stats, format='Cartridge score', sample=index,

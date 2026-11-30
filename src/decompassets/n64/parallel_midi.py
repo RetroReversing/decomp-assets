@@ -109,4 +109,4 @@ def preview(image, asset, selection):
             or not uv_sequences._bank_covers(scores, bank['programs'])
             or not audio._fits(image, dict(bank, corroborated=True), base, [audio.MAX_HEADER_CHECKS], lambda: None)):
         raise formats.AssetError('The Compact MIDI directory changed. Rescan ROM Explorer.')
-    return uv_sequences.render_sequence(image, asset, index, bank, base)
+    return uv_sequences.render_sequence(image, asset, index, bank, base, start_seconds=selection.get('start_seconds', 0))

@@ -207,7 +207,8 @@ def preview_music(image, asset, selection):
     if not score or not uv_sequences._bank_covers([score[1]], voices):
         raise formats.AssetError('The sequence data changed. Scan ROM Explorer again.')
     pcm, stats = compact_midi_render.render(image, wave_base, score[0], score[1],
-                                            uv_sequences.note_voices(score[1], voices), book_image=body)
+                                            uv_sequences.note_voices(score[1], voices), book_image=body,
+                                            start_seconds=selection.get('start_seconds', 0))
     payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2,
                                               rate=compact_midi_render.RATE, length=len(pcm)))
     details.update(stats, format='SSEQ', sample=index,

@@ -731,7 +731,8 @@ def _play(image, asset, selection):
             ticks = math.ceil(96*sample['samples']/sample['rate']/2**(pitch/12))
             note = replace(note,duration=min(note.duration,ticks))
         voices.append((note, dict(sample=sample, pitch=pitch, pan=note.pan, gain=gain)))
-    pcm, stats = compact_midi_render.render(image, base, 48, tempos, voices, label='libmus', book_image=books)
+    pcm, stats = compact_midi_render.render(image, base, 48, tempos, voices, label='libmus', book_image=books,
+                                            start_seconds=selection.get('start_seconds', 0))
     payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2,
                                            rate=compact_midi_render.RATE, length=len(pcm)))
     details.update(stats, format='Nintendo libmus', sample=index,

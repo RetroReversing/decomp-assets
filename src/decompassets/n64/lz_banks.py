@@ -121,4 +121,5 @@ def preview(image, asset, selection):
     if following != asset['effects_control'] or effects is None or effects[3] != asset['offset']:
         raise AssetError('The S1 directory is no longer adjacent to the audio banks. Rescan ROM Explorer.')
     index = integer(selection['sample'], 'Sequence', 0, len(asset['sequences'])-1)
-    return uv_sequences.render_sequence(image, asset, index, bank, base, book_image=controls)
+    return uv_sequences.render_sequence(image, asset, index, bank, base, book_image=controls,
+                                       start_seconds=selection.get('start_seconds', 0))

@@ -337,7 +337,7 @@ def preview(image, asset, selection):
         division, events = score
         pcm, stats = compact_midi_render.render(image, asset['table_offset'], division, events,
             uv_sequences.note_voices(events, bank['programs'], instrument_count=bank['instrument_counts'][0]),
-            book_image=controls)
+            book_image=controls, start_seconds=selection.get('start_seconds', 0))
         wav, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2, rate=compact_midi_render.RATE, length=len(pcm)))
         details.update(stats, format='Nintendo compact MIDI', sample=index,
                        note='Single-pass sample-backed preview. Envelopes and bends during held notes can differ.')
@@ -382,7 +382,8 @@ def preview(image, asset, selection):
     division, events = score
     pcm, stats = compact_midi_render.render(image,asset['table_offset'],division,events,
                                             uv_sequences.note_voices(events,bank['programs'],
-                                                instrument_count=bank['instrument_counts'][0]))
+                                                instrument_count=bank['instrument_counts'][0]),
+                                            start_seconds=selection.get('start_seconds', 0))
     wav, details = formats.pcm(pcm,dict(format='pcm-s16le',channels=2,rate=compact_midi_render.RATE,length=len(pcm)))
     details.update(stats, format='Nintendo compact MIDI', sample=index,
                    note='Single-pass sample-backed preview. Envelopes and bends during held notes can differ.')

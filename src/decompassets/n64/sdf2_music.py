@@ -172,11 +172,12 @@ def preview(image, asset, selection):
         raise formats.AssetError('The SDF2 song changed. Rescan ROM Explorer.')
     _, events = score
     voices = list(uv_sequences.note_voices(events, programs))
-    pcm, stats = compact_midi_render.render(image, 0, row['division'], events, voices, label='SDF2 music')
+    pcm, stats = compact_midi_render.render(image, 0, row['division'], events, voices, label='SDF2 music',
+                                            start_seconds=selection.get('start_seconds', 0))
     payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2,
                                               rate=compact_midi_render.RATE, length=len(pcm)))
     details.update(stats, format='SDF2 MIDI', sample=0,
                    note='Single-pass sample-backed preview. Envelopes, tuning and held-note bends can differ.')
     return dict(media='audio', mime='audio/wav', details=details,
                 data_url='data:audio/wav;base64,'+base64.b64encode(payload).decode(),
-                settings=dict(asset['preview_settings'], sample=0))
+                settings=dict(asset['preview_settings'], sample=0, start_seconds=stats['start_seconds']))

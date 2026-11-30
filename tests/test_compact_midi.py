@@ -134,3 +134,29 @@ def test_detached_music_directory_uses_the_complete_instrument_map():
     asset, = uv_sequences.regions(unmapped, sound_banks=[bank])
     assert asset['media'] == 'metadata'
     assert 'control' not in asset
+
+
+def test_later_preview_keeps_a_held_note_and_its_sample_loop_phase(monkeypatch):
+    from decompassets.n64 import compact_midi_render
+
+    monkeypatch.setattr(compact_midi_render, 'RATE', 100)
+    note = compact_midi.Event(0, 0x90, (60, 100), 300)
+    sample = dict(relative_offset=0, size=16, samples=8, codec='PCM', rate=100,
+                  loop={'start': 2, 'end': 7, 'count': 100})
+    voice = dict(sample=sample, pitch=0, gain=0.5, pan=0)
+    image = struct.pack('>8h', 100, 1000, 2000, 3000, 4000, 5000, 6000, 7000)
+    monkeypatch.setattr(compact_midi_render, '_FRAME_LIMIT', 300)
+    complete, _ = compact_midi_render.render(image, 0, 50, [], [(note, voice)])
+    monkeypatch.setattr(compact_midi_render, '_FRAME_LIMIT', 100)
+    later, details = compact_midi_render.render(image, 0, 50, [], [(note, voice)], start_seconds=1)
+    # The first 36 frames are away from either window's end fade.
+    assert later[:36*4] == complete[100*4:136*4]
+    assert details['start_seconds'] == 1 and details['truncated']
+
+
+def test_music_window_rejects_unbounded_start():
+    from decompassets import formats
+    from decompassets.n64 import compact_midi_render
+
+    with pytest.raises(formats.AssetError, match='Preview start'):
+        compact_midi_render.render(b'', 0, 48, [], [], start_seconds=3601)

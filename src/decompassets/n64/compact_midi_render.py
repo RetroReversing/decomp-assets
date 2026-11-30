@@ -50,23 +50,27 @@ def _decode(image, base, sample, book_image):
     return pcm
 
 
-def render(image, base, division, events, voices, *, label='compact MIDI', book_image=None):
+def render(image, base, division, events, voices, *, label='compact MIDI', book_image=None, start_seconds=0):
     books = image if book_image is None else book_image
+    start_seconds = formats.integer(start_seconds, 'Preview start (seconds)', 0, 3600)
+    first = start_seconds * RATE
+    limit = first + _FRAME_LIMIT
     frame = _clock(division, events)
     notes = []
     end = 0
     for event, voice in voices:
         at, stop = frame(event.tick), frame(event.tick+event.duration)
         end = max(end, stop)
-        if at < _FRAME_LIMIT:
+        if at < limit and stop > first:
             notes.append((at, stop, voice))
-    frames = min(_FRAME_LIMIT, max((stop for _, stop, _ in notes), default=0))
+    frames = min(_FRAME_LIMIT, max((stop-first for _, stop, _ in notes), default=0))
     left, right = array('f', [0])*frames, array('f', [0])*frames
     cache = {}
     decoded = mixed = work = 0
     for at, stop, voice in notes:
-        stop = min(stop, frames)
-        if not voice or not voice['gain'] or at >= stop:
+        stop = min(stop, first+frames)
+        begin = max(at, first)
+        if not voice or not voice['gain'] or begin >= stop:
             continue
         sample = voice['sample']
         table_offset = voice.get('table_offset', base)
@@ -86,8 +90,8 @@ def render(image, base, division, events, voices, *, label='compact MIDI', book_
         loop_length = loop_end-loop_start
         if not loop_length:
             repeats = 0
-        position = 0.0
-        for i in range(at, stop):
+        position = (begin-at)*step
+        for i in range(begin, stop):
             if repeats and position >= loop_end:
                 cycles = int((position-loop_start)//loop_length)
                 crossed = min(repeats, cycles)
@@ -99,8 +103,8 @@ def render(image, base, division, events, voices, *, label='compact MIDI', book_
             following = loop_start if repeats and index+1 == loop_end else min(index+1, len(pcm)-1)
             value = pcm[index]+(pcm[following]-pcm[index])*(position-index)
             value *= min(1, (i-at+1)/32, (stop-i)/64)
-            left[i] += value*l_gain
-            right[i] += value*r_gain
+            left[i-first] += value*l_gain
+            right[i-first] += value*r_gain
             position += step
             work += 1
         if work > _FRAME_LIMIT*16:
@@ -112,4 +116,5 @@ def render(image, base, division, events, voices, *, label='compact MIDI', book_
     pcm = array('h', (round(value*32000/peak) for pair in zip(left, right) for value in pair))
     if sys.byteorder != 'little':
         pcm.byteswap()
-    return pcm.tobytes(), dict(mixed_notes=mixed, skipped_notes=len(notes)-mixed, truncated=end>frames)
+    return pcm.tobytes(), dict(mixed_notes=mixed, skipped_notes=len(notes)-mixed,
+                              truncated=end>first+frames, start_seconds=start_seconds)
