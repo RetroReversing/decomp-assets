@@ -90,9 +90,15 @@ def preview(image, asset, selection):
         if source['offset'] != asset['offset'] or source['size'] != asset['size']:
             raise ValueError
         model = runtime_chunked_scene_models.preview(image, source, {'mesh': item['mesh']})
-        material = model['materials'][item['material']]
+        material_index = item['material']
+        if type(material_index) is not int or not 0 <= material_index < len(model['materials']):
+            raise ValueError
+        material = model['materials'][material_index]
         data, width, height = _png(material)
-        if (hashlib.sha256(data).hexdigest() != item['digest']
+        fmt = str(material.get('name', '')).split(' ', 1)[0].lower()
+        if (fmt not in ('ci4', 'ci8') or fmt != item['preview_settings']['format']
+                or hashlib.sha256(data).hexdigest() != item['digest']
+                or item['preview_settings']['material_digest'] != item['digest']
                 or (width, height) != (item['width'], item['height'])):
             raise ValueError
     except (formats.AssetError, IndexError, KeyError, TypeError, ValueError, binascii.Error, struct.error):
