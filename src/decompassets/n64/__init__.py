@@ -710,6 +710,7 @@ def preview(data, asset, selection):
         runtime_scene_textures,
         runtime_sprite_streams,
         runtime_textures,
+        runtime_tiled_ci4,
         runtime_tiled_textures,
         runtime_variable_lz,
         runtime_variable_rnc_textures,
@@ -814,6 +815,7 @@ def preview(data, asset, selection):
     if asset.get('layout')==constructed_resource_textures.LAYOUT:return constructed_resource_textures.preview(data,asset,selection)
     if asset.get('layout')==runtime_textures.LAYOUT:return runtime_textures.preview(data,asset,selection)
     if asset.get('layout')==runtime_full_tiled.LAYOUT:return runtime_full_tiled.preview(data,asset,selection)
+    if asset.get('layout')==runtime_tiled_ci4.LAYOUT:return runtime_tiled_ci4.preview(data,asset,selection)
     if asset.get('layout')==runtime_tiled_textures.LAYOUT:return runtime_tiled_textures.preview(data,asset,selection)
     if asset.get('layout')==runtime_tiled_textures.CI4_LAYOUT:return runtime_tiled_textures.preview_ci4(data,asset,selection)
     if asset.get('layout')==runtime_float_models.LAYOUT:return runtime_float_models.preview(data,asset,selection)

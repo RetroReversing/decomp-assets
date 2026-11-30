@@ -336,6 +336,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         runtime_rnc_task_ci4,
         runtime_scene_textures,
         runtime_sprite_streams,
+        runtime_tiled_ci4,
         runtime_variable_rnc_textures,
         runtime_yay_graphics,
         runtime_zip_models,
@@ -350,6 +351,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     scene_textures = runtime_scene_textures.regions(image, scene_models, check=check, progress=progress)
     return (found + runtime_chunked_models.regions(image, snapshots, check=check, progress=progress)
             + scene_models + scene_textures
+            + runtime_tiled_ci4.regions(image, snapshots, check=check, progress=progress)
             + runtime_direct_models.regions(image, snapshots, check=check)
             + runtime_float_models.regions(image, snapshots, check=check)
             + packed_frames
