@@ -306,8 +306,8 @@ CHUNK_BYTES = 4096
 MAX_CHUNKED = 64 << 20
 
 
-def chunked(image: bytes, offset: int) -> dict | None:
-    """A chunked stream's layout: method byte 0x81, then a table of each 4 KB chunk's packed size.
+def chunked(image: bytes, offset: int, *, chunk_bytes: int = CHUNK_BYTES) -> dict | None:
+    """A chunked stream's layout: method byte 0x81, then a table of packed chunk sizes.
 
     Each chunk is a method-1 stream of its own, so any part of the output can be read without the rest; a
     chunk starts on an even offset. Its checksum fields don't use the method-1 CRC, so a stream is accepted
@@ -315,20 +315,25 @@ def chunked(image: bytes, offset: int) -> dict | None:
     if image[offset:offset+4] != b"RNC\x81" or offset + HEADER_BYTES > len(image):
         return None
     size, packed = struct.unpack_from(">II", image, offset + 4)
-    count = -(-size // CHUNK_BYTES)
+    if not 0 < chunk_bytes <= MAX_CHUNKED:
+        return None
+    count = -(-size // chunk_bytes)
     table = offset + HEADER_BYTES
     if not 0 < size <= MAX_CHUNKED or table + 2*count > len(image):
         return None
     sizes = struct.unpack_from(f">{count}H", image, table)
     starts, at = [], table + 2*count
     for packed_size in sizes:
-        if not 2 <= packed_size <= 2*CHUNK_BYTES:
+        if not 2 <= packed_size <= 2*chunk_bytes:
             return None
         starts.append(at)
         at += packed_size + (packed_size & 1)
     if at > len(image):
         return None
-    return dict(offset=offset, size=size, chunks=list(zip(starts, sizes)), end=at)
+    layout = dict(offset=offset, size=size, chunks=list(zip(starts, sizes)), end=at)
+    if chunk_bytes != CHUNK_BYTES:
+        layout['chunk_bytes'] = chunk_bytes
+    return layout
 
 
 def unpack_chunked(image: bytes, layout: dict, start: int = 0, end: int | None = None, *, check=lambda: None) -> bytes:
@@ -336,12 +341,13 @@ def unpack_chunked(image: bytes, layout: dict, start: int = 0, end: int | None =
     end = layout["size"] if end is None else end
     if not 0 <= start <= end <= layout["size"]:
         raise RncError("range is outside the chunked stream")
-    first, last = start // CHUNK_BYTES, max(start, end - 1) // CHUNK_BYTES
+    chunk_bytes = layout.get('chunk_bytes', CHUNK_BYTES)
+    first, last = start // chunk_bytes, max(start, end - 1) // chunk_bytes
     out = bytearray()
     for index in range(first, last + 1):
         check()
         at, packed = layout["chunks"][index]
-        want = min(CHUNK_BYTES, layout["size"] - index*CHUNK_BYTES)
+        want = min(chunk_bytes, layout["size"] - index*chunk_bytes)
         out += _method1(image[at:at + packed], want)
-    base = first * CHUNK_BYTES
+    base = first * chunk_bytes
     return bytes(out[start - base:end - base])

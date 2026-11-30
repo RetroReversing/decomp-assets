@@ -334,6 +334,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         runtime_rnc_scl_textures,
         runtime_rnc_task_ci4,
         runtime_sprite_streams,
+        runtime_variable_rnc_textures,
         runtime_yay_graphics,
         runtime_zip_models,
         runtime_zlib_models,
@@ -354,6 +355,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             + runtime_refpack_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_rnc_scl_textures.regions(image, snapshots, check=check, progress=progress)
             + runtime_sprite_streams.regions(image, snapshots, check=check, progress=progress)
+            + runtime_variable_rnc_textures.regions(image, snapshots, check=check, progress=progress)
             + runtime_yay_graphics.regions(image, snapshots, check=check, progress=progress)
             + runtime_zip_models.regions(image, snapshots, check=check, progress=progress)
             + runtime_zlib_models.regions(image, snapshots, check=check))
