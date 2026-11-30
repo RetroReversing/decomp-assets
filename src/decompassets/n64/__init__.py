@@ -229,6 +229,7 @@ def regions(image, *, context=None, **kwargs):
         rle_font_atlas,
         rle_texture_tables,
         rnc_adpcm,
+        rnc_b1_audio,
         rnc_chunk_models,
         rnc_control_audio,
         rnc_indexed_sprites,
@@ -353,6 +354,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(rnc_indexed_sprites.regions(image,**kwargs))
     known.extend(named_adpcm.regions(image,**kwargs))
     known.extend(rnc_adpcm.regions(image,**kwargs))
+    known.extend(rnc_b1_audio.regions(image,**kwargs))
     known.extend(rnc_quad_models.regions(image,**kwargs))
     known.extend(rnc_reloc_display.regions(image,**kwargs))
     known.extend(rnc_reloc_display.image_regions(image,**kwargs))
@@ -672,6 +674,7 @@ def preview(data, asset, selection):
         rle_font_atlas,
         rle_texture_tables,
         rnc_adpcm,
+        rnc_b1_audio,
         rnc_chunk_models,
         rnc_control_audio,
         rnc_display_models,
@@ -822,6 +825,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == named_adpcm.LAYOUT:return named_adpcm.preview(data,asset,selection)
     if asset.get('layout') == rnc_quad_models.LAYOUT:return rnc_quad_models.preview(data,asset,selection)
     if asset.get('layout') == rnc_adpcm.LAYOUT:return rnc_adpcm.preview(data,asset,selection)
+    if asset.get('layout') == rnc_b1_audio.LAYOUT:return rnc_b1_audio.preview(data,asset,selection)
     if asset.get('layout') == b1_speech.LAYOUT:return b1_speech.preview(data,asset,selection)
     if asset.get('layout') == sprite_constructor.LAYOUT:return sprite_constructor.preview(data,asset,selection)
     if asset.get('layout') == lzo_models.LAYOUT:return lzo_models.preview(data,asset,selection)
