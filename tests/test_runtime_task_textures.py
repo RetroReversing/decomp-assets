@@ -78,3 +78,15 @@ def test_f3dex1_nested_calls_preserve_segments_and_must_complete():
     assert len(runtime_task_textures.observations([bytes(ram)])) == 1
     struct.pack_into('>II', ram, 0x1010, 0x06000000, 0x03000000)
     assert not runtime_task_textures.observations([bytes(ram)])
+
+
+def test_f3dex1_can_resolve_vertices_without_changing_texture_traces():
+    ram = f3dex1_fixture()
+    struct.pack_into('>II', ram, 0x1010, 0x0400103f, 0x08000040)
+    normal = runtime_task_textures._trace_f3dex1(ram, 0x1000, lambda: None)
+    resolved = runtime_task_textures._trace_f3dex1(ram, 0x1000, lambda: None, resolve_vertices=True)
+    assert struct.unpack_from('>I', normal, 20)[0] == 0x08000040
+    assert struct.unpack_from('>I', resolved, 20)[0] == 0x80002040
+    struct.pack_into('>I', ram, 0x1014, 0x09000040)
+    unknown = runtime_task_textures._trace_f3dex1(ram, 0x1000, lambda: None, resolve_vertices=True)
+    assert struct.unpack_from('>I', unknown, 20)[0] == 0xff000000
