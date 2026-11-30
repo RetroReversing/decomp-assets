@@ -1,5 +1,7 @@
 """A named compressed control and its raw wave member, built from synthetic data."""
+import base64
 import struct
+import zlib
 
 import pytest
 
@@ -163,7 +165,7 @@ def test_named_texture_rejects_wrong_dimensions_or_incomplete_palette():
 
 def test_named_multiplane_image_shows_color_and_discloses_the_unrendered_plane():
     header = b'wn\x02\x04' + struct.pack('>3I', 19, 2, 2) + bytes(16)
-    data = header + bytes.fromhex('f80107c1003fffff') + bytes.fromhex('1234')
+    data = header + bytes.fromhex('f80007c1003fffff') + bytes.fromhex('1234')
     image, _ = archive([(b'image.wms', data, _literal(data), 4)])
     asset, = lzo_resource_textures.regions(image)
     result = lzo_resource_textures.preview(image, asset, {})
@@ -172,6 +174,23 @@ def test_named_multiplane_image_shows_color_and_discloses_the_unrendered_plane()
     truncated = header+data[32:-1]
     broken, _ = archive([(b'image.wms', truncated, _literal(truncated), 4)])
     assert not lzo_resource_textures.regions(broken)
+
+
+def test_named_multiplane_image_uses_consistent_four_bit_alpha():
+    header = b'wn\x02\x04' + struct.pack('>3I', 19, 3, 2) + bytes(16)
+    colors = bytes.fromhex('f80007c1003fffff0001f801')
+    data = header+colors+bytes(4)+bytes.fromhex('0f80 1230')
+    options = lzo_resource_textures._layout(data)
+    assert list(lzo_resource_textures._alpha_plane(data, options)) == [0, 255, 136, 17, 34, 51]
+    image, _ = archive([(b'image.wms', data, _literal(data), 4)])
+    asset, = lzo_resource_textures.regions(image)
+    assert 'inferred alpha' in asset['reason']
+    result = lzo_resource_textures.preview(image, asset, {})
+    assert 'inferred alpha' in result['details']['note']
+    png = base64.b64decode(result['data_url'].split(',')[1])
+    length = int.from_bytes(png[33:37], 'big')
+    rows = zlib.decompress(png[41:41+length])
+    assert [rows[i] for i in (4, 8, 12, 17, 21, 25)] == [0, 255, 136, 17, 34, 51]
 
 
 @pytest.mark.parametrize('flag,mode,pixels', [(17, 'I4', b'\x12\x34'), (24, 'I8', b'\x12\x34\x56\x78')])
