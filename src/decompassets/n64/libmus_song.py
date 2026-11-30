@@ -715,8 +715,9 @@ def _play(image, asset, selection):
                     raw, _ = lzari.unpack(raw,order=asset.get('sequence_byte_order','big'),limit=_MAX_BYTES)
                 if asset['layout'] == 'libmus-binary-effects':
                     scores = binary_effects(raw,set(waves),allow_empty=asset.get('allow_empty',False))
-                    if scores and index < len(scores):
-                        score = scores[index]
+                    selected = asset.get('sequence_indices', range(len(asset['samples'])))[index]
+                    if scores and selected < len(scores):
+                        score = scores[selected]
                 else:
                     score = binary_song(raw,set(waves))
             except (lzari.LzariError, rnc.RncError, ValueError):

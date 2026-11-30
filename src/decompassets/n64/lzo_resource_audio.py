@@ -93,7 +93,7 @@ def songs(image, banks, *, check=lambda: None):
     result = []
     for directory in directories(image, check=check):
         for name, (start, packed, size, kind) in directory.items():
-            if not name.endswith(b'.bin') or kind != 4 or size > libmus_song._MAX_BYTES:
+            if not name.endswith((b'.bin', b'.bfx')) or kind != 4 or size > libmus_song._MAX_BYTES:
                 continue
             pair = directory.get(name[:-4]+b'.ptr')
             bank = by_offset.get(pair[0]) if pair else None
@@ -106,20 +106,33 @@ def songs(image, banks, *, check=lambda: None):
                 continue
             if used != packed or len(raw) != size:
                 continue
-            score = libmus_song.binary_song(raw, {sample['instrument'] for sample in bank['samples']})
-            if score is None or score['extent'] != size:
-                continue
-            result.append(dict(offset=start, size=packed, kind='music sequence', media='audio',
+            waves = {sample['instrument'] for sample in bank['samples']}
+            effects = name.endswith(b'.bfx')
+            if effects:
+                scores = libmus_song.binary_effects(raw, waves, allow_empty=True)
+                if not scores:
+                    continue
+                indices = [i for i, score in enumerate(scores) if score['notes']]
+            else:
+                score = libmus_song.binary_song(raw, waves)
+                if score is None or score['extent'] != size:
+                    continue
+                scores, indices = [score], [0]
+            result.append(dict(offset=start, size=packed, kind='audio sequence' if effects else 'music sequence', media='audio',
                 audio_kind='indexed sample directory', control=bank['offset'],
                 compressed_control=bank['compressed_control'], control_codec='lzo1x',
                 control_digest=bank['control_digest'], table_offset=bank['table_offset'],
                 sequence_codec='lzo1x', sequence_size=size,
-                sequence_digest=hashlib.sha256(raw).hexdigest(), layout='libmus-binary-song',
-                confidence='validated', label='Named libmus song', channels=score['channels'],
-                notes=len(score['notes']), loops=score['loops'],
-                samples=[dict(offset=start, size=packed, codec='Nintendo libmus', label='Song',
-                              preview_available=True)],
-                reason='The named archive song resolves to its matching validated wave bank. '
+                sequence_digest=hashlib.sha256(raw).hexdigest(),
+                layout='libmus-binary-effects' if effects else 'libmus-binary-song',
+                confidence='validated', label='Named libmus effects' if effects else 'Named libmus song',
+                channels=max(s['channels'] for s in scores),
+                notes=sum(len(s['notes']) for s in scores), loops=sum(s['loops'] for s in scores),
+                allow_empty=effects, sequence_indices=indices,
+                samples=[dict(offset=start, size=packed, codec='Nintendo libmus',
+                              label=f'Effect {i+1}' if effects else 'Song', preview_available=True)
+                         for i in indices],
+                reason='The named archive sequence resolves to its matching validated wave bank. '
                        'Playback rate is inferred.',
                 preview_settings=dict(format='auto', source='rom', offset=start)))
     return result

@@ -80,6 +80,20 @@ def test_named_compressed_song_uses_only_its_matching_bank_and_checks_changes():
     assert not lzo_resource_audio.songs(image, lzo_resource_audio.regions(image))
 
 
+def test_named_effects_skip_empty_tracks_without_shifting_selection():
+    silent = b'\x80'
+    playing = bytes.fromhex('81 00 00 18 80')
+    start = 40
+    raw = (struct.pack('>10I', 2, 2, 1, 0, 0, start+len(silent)+len(playing),
+                       start, 100, start+len(silent), 100)
+           + silent + playing + struct.pack('>H', 0))
+    image, _ = archive([(b'test.bfx', raw, _literal(raw), 4)])
+    asset, = lzo_resource_audio.songs(image, lzo_resource_audio.regions(image))
+    assert asset['sequence_indices'] == [1]
+    assert asset['samples'][0]['label'] == 'Effect 2'
+    assert any(wav(libmus_song.preview(image, asset, {'sample': 0}))[2])
+
+
 @pytest.mark.parametrize('flag,pixels,palette,format_name', [
     (0, bytes([0, 1, 1, 0]), bytes.fromhex('0001ffff')+bytes(508), 'ci8'),
     (8, bytes.fromhex('f80107c1003fffff'), b'', 'rgba5551-be'),
