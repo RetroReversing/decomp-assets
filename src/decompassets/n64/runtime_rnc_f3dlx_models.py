@@ -168,6 +168,10 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
 def preview(image, asset, selection):
     if asset.get('capture_schema') != 2:
         raise formats.AssetError('This model needs a new scan to validate its vertex transforms. Scan ROM Explorer again.')
+    index = formats.integer(selection.get('mesh', 0), 'Mesh', 0, len(asset['meshes'])-1)
+    if 'matrices' in asset['meshes'][index]:
+        from . import runtime_rnc_f3dlx_view
+        return runtime_rnc_f3dlx_view.preview(image, asset, selection)
     try:
         raw, used = rnc.unpack_at(image, asset['offset'], max_output=_MAX_RESOURCE, max_packed=_MAX_RESOURCE)
         if used != asset['size'] or hashlib.sha256(raw).hexdigest() != asset['digest']:
