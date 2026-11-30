@@ -1,4 +1,4 @@
-"""Trace bounded F3DEX2 graphics tasks to their captured texture loads."""
+"""Trace bounded F3DEX graphics tasks to their captured texture loads."""
 
 import struct
 
@@ -10,7 +10,7 @@ _MAX_COMMANDS = 200000
 _MAX_DEPTH = 18
 
 
-def _task(ram, at):
+def _task_info(ram, at):
     if at % 8 or at+64 > len(ram) or _WORD.unpack_from(ram, at)[0] != 1:
         return None
     boot, code, data, size, display = (_WORD.unpack_from(ram, at+i)[0] for i in (8, 16, 24, 28, 48))
@@ -24,9 +24,17 @@ def _task(ram, at):
     if marker < 0:
         return None
     name = ucode[marker:marker+128].split(b'\0', 1)[0]
-    if b'F3DEX' not in name or b' 2.' not in name:
-        return None
-    return display & 0x1fffffff
+    if b'F3DEX' in name and b' 2.' in name:
+        return display & 0x1fffffff, 2
+    if (b'F3DEX' in name or b'F3DLX' in name) and b' 1.' in name:
+        return display & 0x1fffffff, 1
+    return None
+
+
+def _task(ram, at):
+    """The F3DEX2 task interface also used by runtime model tracing."""
+    task = _task_info(ram, at)
+    return task[0] if task is not None and task[1] == 2 else None
 
 
 def _trace(ram, start, check):
@@ -80,6 +88,60 @@ def _trace(ram, start, check):
     return None
 
 
+def _trace_f3dex1(ram, start, check):
+    """Flatten F3DEX/F3DLX 1.x calls and resolve texture segment addresses."""
+    segments = [None] * 16
+    stack = []
+    commands = bytearray()
+    pc = start
+    for step in range(_MAX_COMMANDS):
+        if not step % 256:
+            check()
+        if pc % 8 or not 0x400 <= pc <= len(ram)-8:
+            return None
+        word, value = _COMMAND.unpack_from(ram, pc)
+        pc += 8
+        opcode = word >> 24
+        if opcode == 0xbc and word & 0xff == 6:
+            offset = (word >> 8) & 0xffff
+            if offset % 4 or offset // 4 >= 16:
+                return None
+            segments[offset // 4] = value & 0x1fffffff
+        elif opcode in (0x06, 0xfd):
+            if opcode == 0x06 and (word & 0xffff or (word >> 16) & 0xff not in (0, 1)):
+                return None
+            if 0x80000000 <= value < 0xc0000000:
+                address = value & 0x1fffffff
+            else:
+                segment = value >> 24
+                if segment >= 16 or segments[segment] is None:
+                    if opcode == 0x06:
+                        return None
+                    commands.extend(_COMMAND.pack(word, 0xff000000))
+                    continue
+                address = segments[segment] + (value & 0xffffff)
+            if address >= len(ram):
+                return None
+            if opcode == 0x06:
+                if not (word >> 16) & 1:
+                    if len(stack) >= _MAX_DEPTH:
+                        return None
+                    stack.append(pc)
+                pc = address
+                continue
+            value = 0x80000000 | address
+        elif opcode == 0xb8:
+            if word != 0xb8000000 or value:
+                return None
+            if stack:
+                pc = stack.pop()
+                continue
+            commands.extend(_COMMAND.pack(word, value))
+            return bytes(commands)
+        commands.extend(_COMMAND.pack(word, value))
+    return None
+
+
 def observations(snapshots, *, check=lambda: None):
     """Yield texture commands from complete captured tasks, with physical RAM pointers."""
     result = []
@@ -89,8 +151,12 @@ def observations(snapshots, *, check=lambda: None):
             check()
             task = at
             at += 4
-            start = _task(ram, task)
-            if start is None or not (commands := _trace(ram, start, check)):
+            info = _task_info(ram, task)
+            if info is None:
+                continue
+            start, version = info
+            commands = (_trace(ram, start, check) if version == 2 else _trace_f3dex1(ram, start, check))
+            if not commands:
                 continue
             for item in display_lists._textures(commands, dict(start=0, end=len(commands)-8)):
                 address, size = item['address'], item['bytes']

@@ -44,3 +44,37 @@ def test_incomplete_task_or_unknown_segment_yields_no_observation():
     ram = fixture()
     struct.pack_into('>II', ram, 0x1000, 0xde010000, 0x80001000)
     assert not runtime_task_textures.observations([bytes(ram)])
+
+
+def f3dex1_fixture():
+    ram = fixture()
+    ram[0x800:0x900] = bytes(0x100)
+    name = b'RSP Gfx ucode F3DLX         1.23 Nintendo.\0'
+    ram[0x800:0x800+len(name)] = name
+    struct.pack_into('>II', ram, 0x1000, 0xbc002006, 0x2000)
+    struct.pack_into('>II', ram, 0x1008, 0xbc002806, 0x3000)
+    struct.pack_into('>II', ram, 0x1078, 0xb1000204, 0x04060000)
+    struct.pack_into('>II', ram, 0x1080, 0xb8000000, 0)
+    return ram
+
+
+def test_f3dex1_segmented_texture_and_palette():
+    ram = f3dex1_fixture()
+    items = runtime_task_textures.observations([bytes(ram)])
+    assert len(items) == 1
+    pixels, palette, item = items[0]
+    assert pixels == ram[0x2000:0x2800] and palette == ram[0x3000:0x3020]
+    assert (item['fmt'], item['width'], item['height']) == ('ci4', 64, 64)
+    assert runtime_task_textures._task(ram, 0x400) is None  # model tracer remains F3DEX2-only
+
+
+def test_f3dex1_nested_calls_preserve_segments_and_must_complete():
+    ram = f3dex1_fixture()
+    body = ram[0x1010:0x1080]
+    ram[0x1100:0x1100+len(body)] = body
+    struct.pack_into('>II', ram, 0x1100+len(body), 0xb8000000, 0)
+    struct.pack_into('>II', ram, 0x1010, 0x06000000, 0x80001100)
+    struct.pack_into('>II', ram, 0x1018, 0xb8000000, 0)
+    assert len(runtime_task_textures.observations([bytes(ram)])) == 1
+    struct.pack_into('>II', ram, 0x1010, 0x06000000, 0x03000000)
+    assert not runtime_task_textures.observations([bytes(ram)])
