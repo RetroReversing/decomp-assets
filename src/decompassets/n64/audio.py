@@ -47,7 +47,7 @@ def bank(image, offset, *, relocated=False, relocation_base=None, control_end=No
 
     def resolve(value):
         return value-relocation_base if value and relocation_base is not None else value
-    samples = {}; sounds = 0; visited = {}; programs = {}; extents = set()
+    samples = {}; sounds = 0; visited = {}; programs = {}; extents = set(); instrument_counts = {}
     limit = min(len(image),offset+MAX_CONTROL,control_end if control_end is not None else len(image))
 
     def take(at, size, alignment=4):
@@ -146,6 +146,7 @@ def bank(image, offset, *, relocated=False, relocation_base=None, control_end=No
         at=pointer(4+index*4);header=take(at,12)
         instruments,flags,pad,rate,percussion=struct.unpack('>HBBII',header)
         if flags!=expected_flag or pad or not 0<=instruments<=MAX_INSTRUMENTS or not 1000<=rate<=192000:raise BankError('Invalid bank header.')
+        instrument_counts[index] = instruments
         take(at,12+instruments*4)
         instrument(resolve(percussion),rate,index,'percussion')
         for number in range(instruments):instrument(pointer(at+12+number*4),rate,index,number)
@@ -155,7 +156,8 @@ def bank(image, offset, *, relocated=False, relocation_base=None, control_end=No
     for voices in visited.values():
         for voice in voices:
             voice['sample'] = samples[voice.pop('sample_key')]
-    result = dict(offset=offset,size=end-offset,samples=list(samples.values()),sound_count=sounds,programs=programs)
+    result = dict(offset=offset,size=end-offset,samples=list(samples.values()),sound_count=sounds,programs=programs,
+                  instrument_counts=instrument_counts)
     if partial_samples:result['extents'] = sorted(extents)
     return result
 

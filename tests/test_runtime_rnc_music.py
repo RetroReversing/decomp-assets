@@ -71,7 +71,7 @@ def test_music_preview_rechecks_all_resource_digests(monkeypatch):
                  preview_settings=dict(source='rom', format='auto', offset=1))
     monkeypatch.setattr(rnc, 'unpack_at', lambda _image, at, **_kwargs:
                         (data, 19) if at == 1 else (controls, 20))
-    monkeypatch.setattr(audio, 'bank', lambda *_args, **_kwargs: dict(programs={}))
+    monkeypatch.setattr(audio, 'bank', lambda *_args, **_kwargs: dict(programs={}, instrument_counts={0: 1}))
     monkeypatch.setattr(compact_midi_render, 'render', lambda *_args, **_kwargs:
                         (bytes(16), dict(mixed_notes=0, skipped_notes=1, truncated=False)))
     result = music.preview(image, asset, {'sample': 1})

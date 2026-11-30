@@ -41,6 +41,22 @@ def test_voice_selection_uses_channel_controllers_and_bank_keymap():
     assert missing[1] is None
 
 
+def test_invalid_program_keeps_the_previous_libaudio_instrument():
+    sample = {'relative_offset': 0}
+    voice = dict(sample=sample, key_range=(0, 127), velocity_range=(0, 127),
+                 key_base=60, detune=0, volume=1, pan=64)
+    events = [compact_midi.Event(0, 0xc2, (4,)), compact_midi.Event(1, 0xc2, (60,)),
+              compact_midi.Event(2, 0x92, (62, 127), 10)]
+    programs = {(0, 4): [voice]}
+    resolved, = uv_sequences.note_voices(events, programs, instrument_count=33)
+    assert resolved[1]['sample'] is sample
+    unresolved, = uv_sequences.note_voices(events, programs)
+    assert unresolved[1] is None
+    # A valid but empty slot must not silently reuse the previous instrument.
+    unresolved, = uv_sequences.note_voices(events, programs, instrument_count=61)
+    assert unresolved[1] is None
+
+
 @pytest.mark.parametrize('sequence_first', [False, True])
 def test_music_form_uses_adjacent_named_bank_for_stereo_preview(sequence_first):
     import base64

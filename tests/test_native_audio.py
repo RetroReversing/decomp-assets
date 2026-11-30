@@ -341,6 +341,7 @@ def test_sparse_effects_bank_accepts_more_than_256_instrument_slots():
     control.extend(bytes(4 * (slots - 1)) + struct.pack('>I', 64))
     bank = audio.bank(control, 0)
     assert len(bank['samples']) == 2
+    assert bank['instrument_counts'] == {0: slots}
     assert (0, slots - 1) in bank['programs']
     assert (0, 0) not in bank['programs']
     struct.pack_into('>H', control, header, audio.MAX_INSTRUMENTS + 1)

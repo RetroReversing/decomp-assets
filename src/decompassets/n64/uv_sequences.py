@@ -220,13 +220,16 @@ def preview(image, asset, selection):
                 settings=asset['preview_settings'])
 
 
-def note_voices(events, programs, bank=0):
+def note_voices(events, programs, bank=0, *, instrument_count=None):
     """Resolve Compact MIDI notes in event order with per-channel controls."""
     program, volume, expression, pan, bend = ([0]*16, [127]*16, [127]*16, [64]*16, [8192]*16)
     for event in events:
         channel, command = event.status & 15, event.status & 0xf0
         if command == 0xc0:
-            program[channel] = event.data[0]
+            # libaudio ignores a program number outside the current bank;
+            # it leaves the channel's previous instrument in place.
+            if instrument_count is None or event.data[0] < instrument_count:
+                program[channel] = event.data[0]
         elif command == 0xb0:
             control, value = event.data
             if control == 7:
@@ -295,7 +298,9 @@ def render_sequence(image, asset, index, bank, base, *, book_image=None):
     if score is None:
         raise formats.AssetError('The compact MIDI sequence changed. Rescan ROM Explorer.')
     division, events = score
-    pcm, stats = compact_midi_render.render(image, base, division, events, note_voices(events, bank['programs']),
+    pcm, stats = compact_midi_render.render(image, base, division, events,
+                                            note_voices(events, bank['programs'],
+                                                        instrument_count=bank['instrument_counts'][0]),
                                             book_image=book_image)
     payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2,
                                               rate=compact_midi_render.RATE, length=len(pcm)))
