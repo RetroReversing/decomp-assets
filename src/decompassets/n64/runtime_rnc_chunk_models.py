@@ -110,6 +110,11 @@ def preview(image, asset, selection):
         raise formats.AssetError('The compressed model changed. Scan ROM Explorer again.') from error
     if hashlib.sha256(raw).hexdigest() != asset.get('digest'):
         raise formats.AssetError('The compressed model changed. Scan ROM Explorer again.')
+    return preview_raw(raw, asset, selection)
+
+
+def preview_raw(raw, asset, selection):
+    """Validate and render captured vertices against their decoded source."""
     try:
         index = formats.integer(selection.get('mesh', 0), 'Mesh', 0, len(asset['meshes'])-1)
         mesh = asset['meshes'][index]
