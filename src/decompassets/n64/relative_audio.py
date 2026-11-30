@@ -140,7 +140,8 @@ def preview(image, asset, selection):
             raise formats.AssetError('The song no longer matches its instrument bank. Scan ROM Explorer again.')
         pcm, stats = compact_midi_render.render(image, table, division, events,
                                                 uv_sequences.note_voices(events, bank['programs'],
-                                                    instrument_count=bank['instrument_counts'][0]), book_image=control)
+                                                    instrument_count=bank['instrument_counts'][0]), book_image=control,
+                                                start_seconds=selection.get('start_seconds', 0))
         payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2,
                                                   rate=compact_midi_render.RATE, length=len(pcm)))
         details.update(stats, format='Nintendo compact MIDI', sample=0,

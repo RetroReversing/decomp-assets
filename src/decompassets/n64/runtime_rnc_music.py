@@ -191,6 +191,7 @@ def preview(image, asset, selection):
     from .. import formats, rnc
     from . import audio, compact_midi_render, uv_sequences
 
+    start_seconds = formats.integer(selection.get('start_seconds', 0), 'Preview start (seconds)', 0, 3600)
     try:
         raw, used = rnc.unpack_at(image, asset['offset'], max_output=2*1024*1024, max_packed=2*1024*1024)
         controls, cused = rnc.unpack_at(image, asset['control'], max_output=2*1024*1024, max_packed=2*1024*1024)
@@ -210,7 +211,7 @@ def preview(image, asset, selection):
         pcm, stats = compact_midi_render.render(image, wave, division, events,
                                                 uv_sequences.note_voices(events, bank['programs'],
                                                     instrument_count=bank['instrument_counts'][0]),
-                                                book_image=controls)
+                                                book_image=controls, start_seconds=start_seconds)
     except (KeyError, TypeError, ValueError, rnc.RncError, audio.BankError):
         raise formats.AssetError('The captured music resources changed. Scan ROM Explorer again.') from None
     payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2, rate=compact_midi_render.RATE,
@@ -218,4 +219,4 @@ def preview(image, asset, selection):
     details.update(stats, format='Nintendo compact MIDI', sample=index,
                    note='Single-pass captured-bank preview; instruments, envelopes and looping may differ.')
     return dict(media='audio', mime='audio/wav', data_url='data:audio/wav;base64,'+base64.b64encode(payload).decode(),
-                details=details, settings=dict(asset['preview_settings'], sample=index))
+                details=details, settings=dict(asset['preview_settings'], sample=index, start_seconds=start_seconds))

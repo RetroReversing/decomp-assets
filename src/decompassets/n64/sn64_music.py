@@ -169,10 +169,11 @@ def preview(image, asset, selection):
             or rows[seq]['offset'] != entry['offset'] or rows[seq]['size'] != entry['size']
             or not (score := sequence(image, rows[seq])) or not uv_sequences._bank_covers([score[1]], voices)):
         raise formats.AssetError('The sequence directory changed. Scan ROM Explorer again.')
-    pcm, stats = compact_midi_render.render(image, wave, score[0], score[1], uv_sequences.note_voices(score[1], voices))
+    pcm, stats = compact_midi_render.render(image, wave, score[0], score[1], uv_sequences.note_voices(score[1], voices),
+                                            start_seconds=selection.get('start_seconds', 0))
     payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2, rate=compact_midi_render.RATE, length=len(pcm)))
     details.update(stats, format='SSEQ', sample=index,
                    note='Single-pass sample-backed preview. Envelopes, held-note bends and repeated loops can differ.')
     return dict(media='audio', mime='audio/wav', details=details,
                 data_url='data:audio/wav;base64,' + base64.b64encode(payload).decode(),
-                settings=dict(asset['preview_settings'], sample=index))
+                settings=dict(asset['preview_settings'], sample=index, start_seconds=stats['start_seconds']))

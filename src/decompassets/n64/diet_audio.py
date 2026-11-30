@@ -80,7 +80,8 @@ def preview(image, asset, selection):
         raise AssetError('The Standard MIDI song changed. Rescan ROM Explorer.')
     division,events = score
     voices = uv_sequences.note_voices(events,bank['programs'])
-    pcm,stats = compact_midi_render.render(image,base,division,events,voices,label='Standard MIDI',book_image=controls)
+    pcm,stats = compact_midi_render.render(image,base,division,events,voices,label='Standard MIDI',book_image=controls,
+                                           start_seconds=selection.get('start_seconds', 0))
     payload,details = formats.pcm(pcm,dict(format='pcm-s16le',channels=2,rate=compact_midi_render.RATE,offset=0))
     import base64
     return dict(media='audio',mime='audio/wav',data_url='data:audio/wav;base64,'+base64.b64encode(payload).decode(),

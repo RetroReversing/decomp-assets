@@ -79,7 +79,8 @@ def preview(image, asset, selection):
         raise formats.AssetError('The song directory changed. Rescan ROM Explorer.')
     division, events = score
     pcm, stats = compact_midi_render.render(image, base, division, events,
-                                            uv_sequences.note_voices(events, bank['programs']), label='Standard MIDI')
+                                            uv_sequences.note_voices(events, bank['programs']), label='Standard MIDI',
+                                            start_seconds=selection.get('start_seconds', 0))
     payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2, rate=compact_midi_render.RATE,
                                              length=len(pcm)))
     details.update(stats, format='Standard MIDI', sample=index,
