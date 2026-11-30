@@ -86,7 +86,7 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
 
 
 def songs(image, banks, *, check=lambda: None):
-    """Resolve compressed songs only against their same-named validated bank."""
+    """Resolve sequences against named banks and checked shared effect banks."""
     from . import libmus_song
 
     by_offset = {bank['offset']: bank for bank in banks}
@@ -97,6 +97,31 @@ def songs(image, banks, *, check=lambda: None):
                 continue
             pair = directory.get(name[:-4]+b'.ptr')
             bank = by_offset.get(pair[0]) if pair else None
+            shared = False
+            if bank is None and name.endswith(b'.bfx') and name[-5:-4].isdigit():
+                prefix, digit = name[:-5], name[-5:-4]
+                candidates = []
+                for sibling in b'0123456789':
+                    other = bytes([sibling])
+                    if other == digit:
+                        continue
+                    other_entry = directory.get(prefix+other+b'.bfx')
+                    shared_pair = directory.get(prefix+min(digit, other)+max(digit, other)+b'.ptr')
+                    candidate = by_offset.get(shared_pair[0]) if shared_pair else None
+                    if not other_entry or candidate is None or other_entry[3] != 4:
+                        continue
+                    p, n, length, _ = other_entry
+                    if length > libmus_song._MAX_BYTES:
+                        continue
+                    try:
+                        data, used = lzo1x.unpack(image[p:p+n], limit=length)
+                    except ValueError:
+                        continue
+                    waves = {sample['instrument'] for sample in candidate['samples']}
+                    if used == n and len(data) == length and libmus_song.binary_effects(data, waves, allow_empty=True):
+                        candidates.append(candidate)
+                if len(candidates) == 1:
+                    bank, shared = candidates[0], True
             if bank is None:
                 continue
             check()
@@ -132,7 +157,8 @@ def songs(image, banks, *, check=lambda: None):
                 samples=[dict(offset=start, size=packed, codec='Nintendo libmus',
                               label=f'Effect {i+1}' if effects else 'Song', preview_available=True)
                          for i in indices],
-                reason='The named archive sequence resolves to its matching validated wave bank. '
-                       'Playback rate is inferred.',
+                reason=(('The paired numbered filenames and validated streams suggest a shared wave bank. '
+                         if shared else 'The named archive sequence resolves to its matching validated wave bank. ')
+                        + 'Playback rate is inferred.'),
                 preview_settings=dict(format='auto', source='rom', offset=start)))
     return result
