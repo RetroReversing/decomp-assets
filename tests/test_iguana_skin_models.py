@@ -3,8 +3,8 @@ import struct
 
 import pytest
 
-from decompassets import formats
-from decompassets.n64 import iguana_skin_models
+from decompassets import formats, n64
+from decompassets.n64 import iguana_skin_models, iguana_textures
 
 from .test_rnc import literal_block
 
@@ -48,6 +48,32 @@ def test_skinned_geometry_resolves_commands_and_rejects_invalid_inputs():
         iguana_skin_models.preview(image, asset, {'mesh': 1})
     assert not iguana_skin_models.regions(_archive(_geometry(bad_index=True)))
     assert not iguana_skin_models.regions(_archive(_geometry(bad_count=True)))
+
+
+def test_unindexed_geometry_uses_the_complete_typed_resource():
+    raw = _geometry()
+    packed = literal_block(raw)[18:]
+    payload = packed+bytes(len(packed)%2)
+    image = bytes(2)+struct.pack('>4sIIH4xH', b'RNC\x81', len(raw), len(payload), 1, len(packed))+payload
+    models = []
+    assert not iguana_textures.regions(image, models=models)
+    asset, = models
+    assert asset['layout'] == 'iguana-skin-geometry' and asset['container_offset'] == 2
+    preview = iguana_skin_models.preview(image, asset, {'mesh':0})
+    assert preview['triangles'] == 1 and preview['vertices'] == [(0,0,0), (16,0,0), (0,16,0)]
+    damaged = _geometry(bad_index=True)
+    packed = literal_block(damaged)[18:]
+    payload = packed+bytes(len(packed)%2)
+    invalid = bytes(2)+struct.pack('>4sIIH4xH', b'RNC\x81', len(damaged), len(payload), 1, len(packed))+payload
+    models.clear()
+    iguana_textures.regions(invalid, models=models)
+    assert not models
+
+
+def test_named_geometry_is_not_duplicated_by_the_unindexed_scan():
+    image = _archive(_geometry())
+    models = [row for row in n64.regions(image) if row.get('layout') == 'iguana-skin-geometry']
+    assert len(models) == 1 and models[0]['label'].endswith('model.irc')
 
 
 def test_rest_pose_uses_the_loaded_bone_and_precision_scale(monkeypatch):
