@@ -136,6 +136,34 @@ def _rnc_controls(image, tables, check):
                        'compressed_control':(start,extent)}
 
 
+def _lzo_controls(image, tables, check):
+    """A literal pointer header can begin a bounded LZO stream before its waves."""
+    from .. import lzo1x
+
+    table_set = set(tables)
+    for hit in itertools.islice(re.finditer(re.escape(MAGIC), image), MAX_BANKS):
+        check()
+        for start in range(max(0, hit.start()-4), hit.start()):
+            if start % 8:
+                continue
+            try:
+                decoded, extent = lzo1x.unpack(image[start:start+_MAX_PACKED], limit=MAX_CONTROL)
+                if not decoded.startswith(MAGIC):
+                    continue
+                info = bank(decoded, 0, check=check)
+            except (ValueError, audio.BankError):
+                continue
+            end = start+extent
+            table = (end+7) & ~7
+            padding = image[end:table]
+            if (len(decoded) != info['size'] or table not in table_set
+                    or padding not in (bytes(len(padding)), b'\x01'+bytes(len(padding)-1) if padding else b'')):
+                continue
+            yield {**info, 'offset':start, 'size':extent, 'control_codec':'lzo1x',
+                   'compressed_control':(start, extent)}
+            break
+
+
 def decoded_control(image, asset):
     start, size = asset['compressed_control']
     if asset.get('control_codec') == 'rnc':
@@ -155,8 +183,12 @@ def decoded_control(image, asset):
 
 
 def _controls(image, tables, *, check):
+    lzo = list(_lzo_controls(image, tables, check))
+    yield from lzo
     for hit in itertools.islice(re.finditer(re.escape(MAGIC),image),MAX_BANKS):
         check()
+        if any(info['offset'] <= hit.start() < info['offset']+info['size'] for info in lzo):
+            continue
         try:
             yield bank(image,hit.start(),check=check)
         except audio.BankError:
@@ -197,14 +229,17 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
             if (info['offset'] in (aligned, aligned+8) and not any(image[finish:info['offset']])
                     and fits(image,info,base,local_budget,check)):
                 pairs.append(base)
-        if not info.get('compressed_control'):
+        if not info.get('compressed_control') or info.get('control_codec') == 'lzo1x':
             # Some resource files store the validated control first, followed
             # immediately by its aligned marked waves. A game's relocated
             # sample pointer independently confirmed this layout at runtime.
             finish = info['offset']+info['size']
-            base = (finish+15)&~15
-            if (base in tables and not any(image[finish:base])
-                    and fits(image,info,base,local_budget,check)):
+            alignment = 8 if info.get('control_codec') == 'lzo1x' else 16
+            base = (finish+alignment-1)&~(alignment-1)
+            padding = image[finish:base]
+            allowed_padding = (not any(padding) or info.get('control_codec') == 'lzo1x'
+                               and padding[:1] == b'\x01' and not any(padding[1:]))
+            if (base in tables and allowed_padding and fits(image,info,base,local_budget,check)):
                 pairs.append(base)
         paired = pairs[0] if len(pairs) == 1 else None
         if len(pairs) > 1:

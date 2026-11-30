@@ -49,6 +49,29 @@ def test_control_followed_by_aligned_wave_table_is_local_pair(monkeypatch):
     assert bank['table_offset'] == 320
 
 
+def test_inline_lzo_controls_pair_only_with_aligned_waves():
+    from .test_lzo_resource_audio import _literal
+
+    original = fixture()
+    control = original[64:64+ptr_audio.bank(original, 64)['size']]
+    packed = _literal(control)
+    start = bytes(64)
+    padding = bytes((-len(packed)) % 8)
+    image = start + packed + padding + original[320:]
+    bank, *_ = ptr_audio.regions(image)
+    assert bank['control_codec'] == 'lzo1x'
+    assert bank['table_offset'] == len(start)+len(packed)+len(padding)
+    assert len(bank['samples']) == 2
+    assert any(wav(ptr_audio.preview(image, bank, {'sample': 0}))[2])
+    if padding:
+        trailer = bytearray(image)
+        trailer[len(start)+len(packed)] = 1
+        assert len(ptr_audio.regions(trailer)[0]['samples']) == 2
+        damaged = bytearray(image)
+        damaged[len(start)+len(packed)] = 2
+        assert not [asset for asset in ptr_audio.regions(damaged) if asset.get('control_codec') == 'lzo1x']
+
+
 def test_adjacent_banks_share_a_bounded_validation_budget(monkeypatch):
     image = fixture()[64:]
     image += bytes((-len(image))%16) + image
