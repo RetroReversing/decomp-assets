@@ -138,6 +138,7 @@ def regions(image, *, context=None, **kwargs):
         iain,
         iguana_audio,
         iguana_skin_models,
+        iguana_texture_banks,
         iguana_textures,
         img_textures,
         indexed_archive_models,
@@ -490,6 +491,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(paired_rle_models.regions(image,**kwargs))
     known.extend(iain.regions(image,**kwargs))
     known.extend(iguana_textures.regions(image,models=iguana_models,**kwargs))
+    known.extend(iguana_texture_banks.regions(image,**kwargs))
     known.extend(iguana_models)
     known.extend(iguana_audio.regions(image,**kwargs))
     known.extend(iguana_skin_models.regions(image,**kwargs))
@@ -583,6 +585,7 @@ def preview(data, asset, selection):
         iguana_audio,
         iguana_models,
         iguana_skin_models,
+        iguana_texture_banks,
         iguana_textures,
         img_textures,
         indexed_archive_models,
@@ -842,6 +845,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == rnc_reloc_display.LAYOUT:return rnc_reloc_display.preview(data,asset,selection)
     if asset.get('layout') == rnc_reloc_display.IMAGE:return rnc_reloc_display.image_preview(data,asset,selection)
     if asset.get('layout')=='iguana-indexed-bitmaps':return iguana_textures.preview(data,asset,selection)
+    if asset.get('layout')=='iguana-texture-bank':return iguana_texture_banks.preview(data,asset,selection)
     if asset.get('layout')=='uso-ci8-bank':return uso_textures.preview(data,asset,selection)
     if asset.get('layout') in (diet_audio.BANK,diet_audio.SONG):return diet_audio.preview(data,asset,selection)
     if asset.get('layout')==bind_models.LAYOUT:return bind_models.preview(data,asset,selection)
