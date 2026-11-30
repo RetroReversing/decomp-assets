@@ -6,7 +6,14 @@ import zlib
 import pytest
 
 from decompassets.formats import AssetError
-from decompassets.n64 import libmus_song, lzari, lzo_resource_audio, lzo_resource_textures, ptr_audio
+from decompassets.n64 import (
+    libmus_song,
+    lzari,
+    lzo_resource_animation,
+    lzo_resource_audio,
+    lzo_resource_textures,
+    ptr_audio,
+)
 
 from .test_ptr_audio import _PACKED_SONG, fixture, wav
 
@@ -133,6 +140,27 @@ def test_song_bank_table_requires_consistent_pointer_rows():
     assert matches == {name: strings[4+index%2] for index, name in enumerate(strings[:4])}
     image[96+16*2+15] ^= 1
     assert not lzo_resource_audio._song_banks(image, directory, banks, lambda: None)
+
+
+def test_named_animation_clips_validate_positions_rotations_and_records():
+    points = struct.pack('>6f', 0, 1, 2, 3, 4, 5)
+    quaternion = struct.pack('>4f', 0, 0, 0, 1)
+    raw = points+quaternion*4
+    packed = points+quaternion*2+bytes(8)
+    table = (bytes(4)+struct.pack('>4I', 2, 2, 32, 0)
+             +struct.pack('>4I', 2, 2, 32+len(raw), 1))
+    data = table+raw+packed
+    image, entries = archive([(b'motion.ani', data, data, 5)])
+    assets = lzo_resource_animation.regions(image)
+    assert len(assets) == 2
+    assert lzo_resource_animation.preview(image, assets[1], {})['geometry']['vertices'] == [[0, 1, 2], [3, 4, 5]]
+    broken = bytearray(image)
+    broken[assets[1]['record_offset']] ^= 1
+    with pytest.raises(AssetError):
+        lzo_resource_animation.preview(broken, assets[1], {})
+    broken = bytearray(image)
+    broken[entries[-1][2]+36+24:entries[-1][2]+36+40] = bytes(16)
+    assert not lzo_resource_animation.regions(broken)
 
 
 @pytest.mark.parametrize('flag,pixels,palette,format_name', [
