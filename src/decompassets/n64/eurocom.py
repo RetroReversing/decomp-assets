@@ -14,6 +14,7 @@ from . import (
     edl_mesh_vertices,
     edl_models,
     edl_textures,
+    edl_v11_points,
     eurocom_mesh,
     mort,
     musyx,
@@ -410,6 +411,7 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
                                  kind='compressed', expanded_size=decoded))
         return (result + edl_textures.regions(image, blocks, check) + edl_models.regions(image, blocks, check)
                 + edl_indexed_textures.regions(image, blocks, check) + edl_mesh_vertices.regions(image, blocks, check)
+                + edl_v11_points.regions(image, blocks, check)
                 + _standalone_audio(image, check))
     index, base, entries = found
     archive_end = entries[-1][0] + ENTRY.size
@@ -496,7 +498,7 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
                                    reason='The ordered sample directory resolves to stored data offsets.'))
     known = {asset['offset'] for asset in assets if asset.get('layout') in ('eurocom-samples', 'eurocom-songs')}
     return (assets + edl_indexed_textures.regions(image, blocks, check)
-            + edl_mesh_vertices.regions(image, blocks, check)
+            + edl_mesh_vertices.regions(image, blocks, check) + edl_v11_points.regions(image, blocks, check)
             + [asset for asset in _standalone_audio(image, check) if asset['offset'] not in known])
 
 
@@ -600,6 +602,8 @@ def _records(image, asset):
 
 
 def preview(image, asset, selection):
+    if asset['layout'] == edl_v11_points.LAYOUT:
+        return edl_v11_points.preview(image, asset, selection)
     if asset['layout'] == edl_mesh_vertices.LAYOUT:
         return edl_mesh_vertices.preview(image, asset, selection)
     if asset['layout'] == edl_indexed_textures.LAYOUT:
