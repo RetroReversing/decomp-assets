@@ -237,7 +237,8 @@ def _textures(image, group, *, draws_only=False):
                     if found:
                         tile = tiles[number]
                         yield dict(found, draw_at=at, scale=scale, wrap_s=tile['wrap_s'], wrap_t=tile['wrap_t'],
-                                   shift_s=tile['shift_s'], shift_t=tile['shift_t']) if draws_only else found
+                                   shift_s=tile['shift_s'], shift_t=tile['shift_t'],
+                                   mask_s=tile['mask_s'], mask_t=tile['mask_t']) if draws_only else found
             touched = set()
         if cmd == G_SETTIMG:
             space = _space(w1)
@@ -246,7 +247,8 @@ def _textures(image, group, *, draws_only=False):
         elif cmd == G_SETTILE:
             tiles[(w1 >> 24) & 7] = dict(fmt=(w0 >> 21) & 7, siz=(w0 >> 19) & 3, line=(w0 >> 9) & 0x1FF,
                                          tmem=w0 & 0x1FF, palette=(w1 >> 20) & 0xF, wrap_s=(w1 >> 8) & 3,
-                                         wrap_t=(w1 >> 18) & 3, shift_s=w1 & 15, shift_t=(w1 >> 10) & 15)
+                                         wrap_t=(w1 >> 18) & 3, shift_s=w1 & 15, shift_t=(w1 >> 10) & 15,
+                                         mask_s=(w1 >> 4) & 15, mask_t=(w1 >> 14) & 15)
         elif cmd in (0xBB, 0xD7):
             current = (w0 >> 8) & 7
             enabled = bool(w0 & (0xff if cmd == 0xBB else 0xfe));scale = (w1 >> 16, w1 & 0xffff)

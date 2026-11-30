@@ -106,7 +106,10 @@ def _merge_f3dlx_models(local, views):
             continue
         def identity(mesh):
             return (mesh['data'], tuple(tuple(m) for m in mesh.get('matrices', ())),
-                    tuple(mesh.get('color_flags', ())), tuple(tuple(f) for f in mesh['faces']))
+                    tuple(mesh.get('color_flags', ())), tuple(tuple(f) for f in mesh['faces']),
+                    tuple(tuple(s) if s is not None else None for s in mesh.get('uv_scales', ())),
+                    tuple(tuple(sorted(m.items())) for m in mesh.get('materials', ())),
+                    tuple(mesh.get('face_materials', ())))
         known = {identity(mesh) for mesh in existing['meshes']}
         for mesh in asset['meshes']:
             key = identity(mesh)
