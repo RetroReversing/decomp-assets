@@ -1,5 +1,6 @@
 """Named LZO control files and raw wave banks in bounded cartridge filesystems."""
 import hashlib
+import itertools
 import re
 import struct
 
@@ -85,6 +86,52 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
     return result
 
 
+def _song_banks(image, directory, banks, check):
+    """Infer song-bank links from repeated pointer rows and matching ROM strings."""
+    songs = {name[:-4] for name in directory if name.endswith(b'.bin')
+             and name[:-4]+b'.ptr' not in directory}
+    bank_names = {name[:-4] for name, entry in directory.items()
+                  if name.endswith(b'.ptr') and entry[0] in banks}
+    if not songs or len(songs) > 128 or len(bank_names) > 128:
+        return {}
+    positions = {}
+    for name in songs | bank_names:
+        check()
+        pattern = re.escape(name+b'\0')
+        positions[name] = list(itertools.islice((m.start() for m in re.finditer(pattern, image)
+                              if m.start() % 4 == 0 and (not m.start() or image[m.start()-1] == 0)), 8))
+    differences = {}
+    for song in songs:
+        for bank in bank_names:
+            for a in positions[song]:
+                for b in positions[bank]:
+                    differences.setdefault(b-a, []).append((song, bank, a))
+    rows = {}
+    for match in re.finditer(rb'([\x80\x81]...)\1\1', image, re.DOTALL):
+        at = match.start()-4
+        if at < 0 or at % 4:
+            continue
+        first, second = struct.unpack_from('>II', image, at)
+        if not 0x80000000 <= first < 0x80800000 or not 0x80000000 <= second < 0x80800000:
+            continue
+        for song, bank, offset in differences.get(second-first, ()):
+            rows.setdefault(offset-(first & 0xffffff), []).append((at, song, bank))
+    matches = {}
+    for candidates in rows.values():
+        candidates.sort()
+        runs = []
+        for row in candidates:
+            if runs and row[0] == runs[-1][-1][0]+16:
+                runs[-1].append(row)
+            else:
+                runs.append([row])
+        for run in runs:
+            if len(run) >= 4 and len({row[2] for row in run}) >= 2:
+                for _, song, bank in run:
+                    matches.setdefault(song, set()).add(bank)
+    return {song: next(iter(names)) for song, names in matches.items() if len(names) == 1}
+
+
 def songs(image, banks, *, check=lambda: None):
     """Resolve sequences against named banks and checked shared effect banks."""
     from . import libmus_song
@@ -92,12 +139,17 @@ def songs(image, banks, *, check=lambda: None):
     by_offset = {bank['offset']: bank for bank in banks}
     result = []
     for directory in directories(image, check=check):
+        song_banks = _song_banks(image, directory, by_offset, check)
         for name, (start, packed, size, kind) in directory.items():
             if not name.endswith((b'.bin', b'.bfx')) or kind != 4 or size > libmus_song._MAX_BYTES:
                 continue
             pair = directory.get(name[:-4]+b'.ptr')
             bank = by_offset.get(pair[0]) if pair else None
             shared = False
+            table = False
+            if bank is None and name.endswith(b'.bin') and name[:-4] in song_banks:
+                bank = by_offset[directory[song_banks[name[:-4]]+b'.ptr'][0]]
+                table = True
             if bank is None and name.endswith(b'.bfx') and name[-5:-4].isdigit():
                 prefix, digit = name[:-5], name[-5:-4]
                 candidates = []
@@ -157,7 +209,8 @@ def songs(image, banks, *, check=lambda: None):
                 samples=[dict(offset=start, size=packed, codec='Nintendo libmus',
                               label=f'Effect {i+1}' if effects else 'Song', preview_available=True)
                          for i in indices],
-                reason=(('The paired numbered filenames and validated streams suggest a shared wave bank. '
+                reason=(('A repeated ROM pointer table and validated streams suggest this wave bank. '
+                         if table else 'The paired numbered filenames and validated streams suggest a shared wave bank. '
                          if shared else 'The named archive sequence resolves to its matching validated wave bank. ')
                         + 'Playback rate is inferred.'),
                 preview_settings=dict(format='auto', source='rom', offset=start)))
