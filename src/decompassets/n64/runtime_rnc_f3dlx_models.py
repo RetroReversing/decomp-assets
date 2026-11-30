@@ -31,14 +31,15 @@ def observations(snapshots, *, check=lambda: None):
             if not commands:
                 continue
             cache, faces = {}, []
+            generation, face_generation = 0, None
             valid = True
 
             def flush():
-                nonlocal faces, valid, total_faces
+                nonlocal faces, valid, total_faces, face_generation
                 if valid and len(faces) >= 3:
                     groups.append(faces)
                     total_faces += len(faces)
-                faces, valid = [], True
+                faces, valid, face_generation = [], True, None
 
             for index, (word, pointer) in enumerate(struct.iter_unpack('>II', commands)):
                 if not index % 256:
@@ -46,6 +47,7 @@ def observations(snapshots, *, check=lambda: None):
                 op = word >> 24
                 if op in (1, 0xbd):
                     flush()  # Matrix changes do not clear the RSP vertex cache.
+                    generation += 1
                 elif op == 4:
                     count = display_lists._vertex_count(word)
                     first, address = (word >> 17) & 127, pointer & 0xffffff
@@ -55,7 +57,7 @@ def observations(snapshots, *, check=lambda: None):
                         valid = False
                         continue
                     for i in range(count):
-                        cache[first+i] = bytes(ram[address+16*i:address+16*(i+1)])
+                        cache[first+i] = (bytes(ram[address+16*i:address+16*(i+1)]), generation)
                 elif op in (0xb1, 0xbf):
                     if pointer >> 24 or op == 0xbf and word & 0xffffff:
                         valid = False
@@ -65,7 +67,14 @@ def observations(snapshots, *, check=lambda: None):
                         if any(slot % 2 or slot//2 not in cache for slot in slots):
                             valid = False
                         elif len(faces) < _MAX_FACES:
-                            faces.append(tuple(cache[slot//2] for slot in slots))
+                            vertices = [cache[slot//2] for slot in slots]
+                            versions = {vertex[1] for vertex in vertices}
+                            if len(versions) != 1 or face_generation is not None and face_generation not in versions:
+                                # Raw coordinates from different matrices are not a single local mesh.
+                                valid = False
+                                continue
+                            face_generation = next(iter(versions))
+                            faces.append(tuple(vertex[0] for vertex in vertices))
                         else:
                             valid = False
                 if len(groups) >= _MAX_GROUPS or total_faces >= _MAX_TOTAL_FACES:
