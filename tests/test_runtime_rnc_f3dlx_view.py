@@ -264,3 +264,31 @@ def test_single_matrix_candidates_do_not_displace_mixed_groups(monkeypatch):
     groups = view.observations([ram, other], include_materials=True, include_single=True)
     assert len(groups) == 1
     assert len({vertex[1] for face, _ in groups[0] for vertex in face}) == 2
+
+
+def test_view_colors_require_lighting_and_fog_disabled_at_vertex_load(monkeypatch):
+    ram, points = task(monkeypatch)
+    point = bytearray(points[0])
+    point[12:16] = bytes((20, 80, 160, 255))
+    points[0] = bytes(point)
+    ram[0x180:0x190] = points[0]
+    original = view.runtime_task_textures._trace_f3dex1(None)
+    state = struct.pack('>II', 0xb6000000, 0x30000)
+    monkeypatch.setattr(view.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: state + original)
+    image = bytearray(64)
+    image[:4] = b'RNC\x01'
+    struct.pack_into('>II', image, 4, 64, 1)
+    monkeypatch.setattr(view.rnc, 'unpack_at', lambda *_args, **_kwargs: (b''.join(points), 19))
+    asset, = view.regions(bytes(image), [ram])
+    result = view.preview(bytes(image), asset, {'mesh': 0})
+    assert result['has_vertex_colors']
+    assert any([20, 80, 160, 255] in face['colors'] for face in result['surfaces'])
+    # Fog means the final shade cannot be reconstructed from vertex bytes.
+    state = struct.pack('>IIII', 0xb6000000, 0x30000, 0xb7000000, 0x10000)
+    asset, = view.regions(bytes(image), [ram])
+    result = view.preview(bytes(image), asset, {'mesh': 0})
+    assert not result['has_vertex_colors']
+    assert all(color == [255, 255, 255, 255] for face in result['surfaces'] for color in face['colors'])
+    asset['meshes'][0]['color_flags'][0] = 'yes'
+    with pytest.raises(formats.AssetError):
+        view.preview(bytes(image), asset, {'mesh': 0})
