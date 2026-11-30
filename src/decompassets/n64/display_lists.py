@@ -190,13 +190,20 @@ def _palette(found, palettes, palette_type):
                 palette_format='ia16' if palette_type == 3 else 'rgba5551-be')
 
 
-def _tile(tiles, sizes, loaded, number):
+def _tile(tiles, sizes, loaded, number, tlut_mode=None):
     """The texture tile `number` reads, from its settings, its size and what TMEM holds there; None if it can't."""
     tile = tiles.get(number);size = sizes.get(number);source = tile and loaded.get(tile['tmem'])
     if not source or not size:return None
     uls, ult, lrs, lrt = size
     if uls or ult or lrs & 3 or lrt & 3:return None
     fmt = FORMATS.get((tile['fmt'], tile['siz']))
+    # The RDP's enabled TLUT interprets 4/8-bit RGBA, CI, IA and I tile
+    # formats as indices (parallel-rdp shaders/texture.h, sample_texture).
+    # Require an explicit mode: a list may inherit unknown earlier state.
+    if tlut_mode in (2, 3) and tile['fmt'] in (0, 2, 3, 4) and tile['siz'] in (0, 1):
+        fmt = 'ci4' if tile['siz'] == 0 else 'ci8'
+    elif tlut_mode in (0, 1) and tile['fmt'] == 2:
+        return None  # A disabled TLUT cannot establish an indexed colour preview.
     width, height = lrs//4+1, lrt//4+1
     if not fmt or width*height > 1024*1024:return None
     row = (width*BITS[tile['siz']]+7)//8
@@ -215,7 +222,7 @@ def _textures(image, group, *, draws_only=False):
     loading its texels, others load a palette after it. The tiles read are those sized since the last draw and
     the one the draw uses (G_TEXTURE's tile, or a texture rectangle's). TMEM's palette half is tracked entry by
     entry: a smaller palette load replaces only the entries it covers."""
-    timg = None;tiles = {};sizes = {};loaded = {};palettes = {};palette_type = 2;touched = set();current = 0;loads = 0
+    timg = None;tiles = {};sizes = {};loaded = {};palettes = {};palette_type = 2;tlut_mode = None;touched = set();current = 0;loads = 0
     enabled = False;scale = (0, 0)
     for at in range(group['start'], min(group['end'] + 0x100, len(image) - 8), 8):
         w0, w1 = struct.unpack_from('>II', image, at)
@@ -225,7 +232,7 @@ def _textures(image, group, *, draws_only=False):
             if touched or cmd not in END_LISTS:
                 for number in sorted(({used} if enabled and cmd not in END_LISTS else set()) if draws_only else
                                      touched | ({used} if cmd not in END_LISTS else set())):
-                    found = _tile(tiles, sizes, loaded, number)
+                    found = _tile(tiles, sizes, loaded, number, tlut_mode)
                     found = found and _palette(found, palettes, palette_type)
                     if found:
                         tile = tiles[number]
@@ -260,7 +267,8 @@ def _textures(image, group, *, draws_only=False):
         elif cmd in (0xBA, 0xE3):
             # Set other mode H: only its texture-lookup-table type (bits 14-15) matters here.
             shift, length = ((w0 >> 8) & 0xFF, (w0 & 0xFF)) if cmd == 0xBA else (32-((w0 >> 8) & 0xFF)-((w0 & 0xFF)+1), (w0 & 0xFF)+1)
-            if shift <= 14 and 16 <= shift+length:palette_type = (w1 >> 14) & 3
+            if shift <= 14 and 16 <= shift+length:
+                palette_type = tlut_mode = (w1 >> 14) & 3
         elif cmd == G_SETTILESIZE:
             number = (w1 >> 24) & 7
             sizes[number] = ((w0 >> 12) & 0xFFF, w0 & 0xFFF, (w1 >> 12) & 0xFFF, w1 & 0xFFF)
