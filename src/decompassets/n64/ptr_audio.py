@@ -5,6 +5,7 @@ A bank contains no sample rate; preview rates are user choices, not imported fac
 """
 from __future__ import annotations
 
+import hashlib
 import itertools
 import re
 import struct
@@ -139,11 +140,17 @@ def decoded_control(image, asset):
     start, size = asset['compressed_control']
     if asset.get('control_codec') == 'rnc':
         decoded, extent = rnc.unpack_at(image, start, max_output=MAX_CONTROL, max_packed=_MAX_PACKED)
+    elif asset.get('control_codec') == 'lzo1x':
+        from .. import lzo1x
+
+        decoded, extent = lzo1x.unpack(image[start:start+size], limit=MAX_CONTROL)
     else:
         decoded, extent = lzari.unpack(image[start:start+size], order=asset.get('control_byte_order','big'),
                                        limit=MAX_CONTROL)
     if extent != size:
         raise audio.BankError('Changed compressed control length.')
+    if asset.get('control_digest') and hashlib.sha256(decoded).hexdigest() != asset['control_digest']:
+        raise audio.BankError('Changed compressed control data.')
     return decoded
 
 
@@ -244,7 +251,7 @@ def preview(image,asset,selection):
     if asset.get('compressed_control'):
         try:
             books = decoded_control(image, asset)
-        except (audio.BankError, lzari.LzariError, rnc.RncError) as exc:
+        except (audio.BankError, lzari.LzariError, rnc.RncError, ValueError) as exc:
             raise AssetError('The compressed audio controls changed. Rescan ROM Explorer.') from exc
     result=audio.preview(image,selected,selection,book_image=books)
     result['settings']['rate']=rate;result['details']['rate_basis']=asset['rate_basis']

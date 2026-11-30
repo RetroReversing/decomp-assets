@@ -16,6 +16,7 @@
 - runtime_rnc_f3dlx_view.py: captured view-space meshes backed by checked RNC resources.
 - runtime_rnc_task_ci4.py: task-drawn CI4 tiles and palettes backed by checked RNC resources.
 - runtime_lzo_block_ci4.py: captured CI4 textures in LZO resources after nibble and palette conversion.
+- lzo_resource_audio.py, lzo_resource_textures.py: named LZO filesystem sample banks and row-major images.
 - runtime_sprite_streams.py: captured indexed sprites in bounded backwards-copy banks.
 - runtime_full_tiled.py: complete non-indexed images identified by captured tiled loads.
 - rnc_textures.py: descriptor-table texture banks inside byte-sum RNC blocks.
@@ -306,6 +307,9 @@ def regions(image, *, context=None, **kwargs):
     known.extend(cartridge_scores.regions(image, sound_banks, **kwargs))
     known.extend(sprite_constructor.regions(image, context=context, **kwargs))
     known.extend(lzo_models.regions(image, **kwargs))
+    from . import lzo_resource_audio, lzo_resource_textures
+    known.extend(lzo_resource_audio.regions(image, **kwargs))
+    known.extend(lzo_resource_textures.regions(image, **kwargs))
     known.extend(fla2_models.regions(image, **kwargs))
     known.extend(ptr_audio_v1.regions(image, **kwargs))
     known.extend(romdisk_speech.regions(image, **kwargs))
@@ -842,6 +846,9 @@ def preview(data, asset, selection):
     if asset.get('layout') == b1_speech.LAYOUT:return b1_speech.preview(data,asset,selection)
     if asset.get('layout') == sprite_constructor.LAYOUT:return sprite_constructor.preview(data,asset,selection)
     if asset.get('layout') == lzo_models.LAYOUT:return lzo_models.preview(data,asset,selection)
+    if asset.get('layout') == 'lzo-named-texture':
+        from . import lzo_resource_textures
+        return lzo_resource_textures.preview(data,asset,selection)
     if asset.get('layout') == fla2_models.LAYOUT:return fla2_models.preview(data,asset,selection)
     if asset.get('layout') == ptr_audio_v1.LAYOUT:return ptr_audio_v1.preview(data,asset,selection)
     if asset.get('layout') == romdisk_speech.LAYOUT:return romdisk_speech.preview(data,asset,selection)
