@@ -1,9 +1,15 @@
 """Local scene geometry in variable-chunk RNC resources observed in RAM."""
 import hashlib
+import struct
 from collections import defaultdict
 
 from .. import formats, rnc
-from . import chunked_scene_models, runtime_f3dlx_packed_frames, runtime_variable_rnc_textures
+from . import (
+    chunked_scene_models,
+    runtime_f3dlx_packed_frames,
+    runtime_packed_frame_groups,
+    runtime_variable_rnc_textures,
+)
 
 LAYOUT = 'runtime-chunked-scene-models'
 _MAX_TOTAL = 128 * 1024 * 1024
@@ -82,6 +88,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None, ca
         if captures is None:
             captures = runtime_f3dlx_packed_frames.regions(image, snapshots, check=check)
         poses = _poses(captures, models)
+        groups = runtime_packed_frame_groups.discover(image, snapshots, poses, check)
         grouped = defaultdict(list)
         for model in models:
             lo, hi = model['start'], model['end']
@@ -94,6 +101,14 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None, ca
             grouped[index].append(item)
             for number, pose in enumerate(poses[model['index']], 1):
                 grouped[index].append(dict(item, name=f"Model {model['index']+1} — captured pose {number}", pose=pose))
+            if group := groups.get(model['index']):
+                group_block = rnc.chunked(image, group['stream'], chunk_bytes=8192)
+                group_raw = rnc.unpack_chunked(image, group_block, check=check)
+                rows, _, _, _ = runtime_packed_frame_groups.table(group_raw, group['table'])
+                for number, (_, count, _, _) in enumerate(rows):
+                    if count > 1:
+                        grouped[index].append(dict(item, name=f"Model {model['index']+1} — frame group {number+1}",
+                                                   frame_group=group, group_index=number))
         end = block['end']
         digest = hashlib.sha256(image[start:end]).hexdigest()
         for index, meshes in sorted(grouped.items()):
@@ -142,20 +157,60 @@ def preview(image, asset, selection):
     surfaces = linked['surfaces'] if linked else [
         dict(indices=face, uv=[[0,0]]*3, colors=[[255,255,255,255]]*3, material=None) for face in model['faces']]
     faces = [surface['indices'] for surface in surfaces]
-    if 'pose' in item:
+    animation = None
+    if 'pose' in item or 'frame_group' in item:
         try:
-            pose = item['pose']
+            group = item.get('frame_group')
+            pose = group['pose'] if group else item['pose']
             captured = runtime_f3dlx_packed_frames.preview(image, pose, {'mesh': 0})
             if (len(captured['vertices']) != len(vertices)
                     or [tuple(s['indices']) for s in captured['surfaces']] != list(map(tuple, faces))):
                 raise ValueError
             vertices = captured['vertices']
-        except (KeyError, TypeError, ValueError, formats.AssetError):
+            if group:
+                origin, length = group['stream'], group['stream_size']
+                if (type(origin) is not int or type(length) is not int or origin < 0
+                        or not 0 < length <= len(image)-origin
+                        or hashlib.sha256(image[origin:origin+length]).hexdigest() != group['digest']):
+                    raise ValueError
+                group_block = rnc.chunked(image, origin, chunk_bytes=8192)
+                if not group_block or group_block['end'] != origin+length:
+                    raise ValueError
+                group_raw = rnc.unpack_chunked(image, group_block)
+                parsed = runtime_packed_frame_groups.table(group_raw, group['table'])
+                if not parsed:
+                    raise ValueError
+                rows, _, total, table_end = parsed
+                if total != group['count'] or table_end != group['table_end']:
+                    raise ValueError
+                selected = formats.integer(item['group_index'], 'Frame group', 0, len(rows)-1)
+                first, count, _, _ = rows[selected]
+                mesh = pose['meshes'][0]
+                header = mesh['source_header']
+                unique = int.from_bytes(image[header+4:header+6], 'big')
+                stride = unique*6
+                start = header-total*stride
+                if (not 16 <= unique <= 256 or start < 0 or count < 2
+                        or header+6+2*len(vertices) > len(image)
+                        or hashlib.sha256(image[start:header+6+2*len(vertices)]).hexdigest() != group['frames_digest']):
+                    raise ValueError
+                indices = struct.unpack_from(f'>{len(vertices)}H', image, header+6)
+                if max(indices) >= unique:
+                    raise ValueError
+                sequences = [[[image[start+(first+f)*stride+i*6+k*2]-128 for k in range(3)]
+                              for i in indices] for f in range(count)]
+                vertices = sequences[0]
+                animation = dict(frames=count, vertex_frames=sequences)
+        except (IndexError, KeyError, TypeError, ValueError, struct.error, rnc.RncError, formats.AssetError):
             raise formats.AssetError('The captured model changed. Scan ROM Explorer again.') from None
     edges = {tuple(sorted((face[i], face[(i+1)%3]))) for face in faces for i in range(3)}
     note = ('Textures, UVs and supported primitive colors follow the scene commands; '
             'lighting, combiner effects, scene placement and animation are not reconstructed.'
             if linked else 'Local geometry; scene placement, materials and animation are not reconstructed.')
+    if animation:
+        note = ('These indexed source frames follow a runtime-verified frame lookup table; '
+                'the preview rate is adjustable. Available UVs and materials come from the static scene. '
+                'Interpolation, lighting and scene placement are not reconstructed.')
     if linked and linked['partial']:
         note += ' Some materials could not be reproduced.'
     if 'pose' in item:
@@ -163,8 +218,11 @@ def preview(image, asset, selection):
                  'its UVs and materials come from the static scene model.')
     if model['partial']:
         note += ' Some display lists could not be decoded and are omitted.'
-    return dict(media='model', vertices=vertices, triangles=len(faces), edges=sorted(edges),
+    result = dict(media='model', vertices=vertices, triangles=len(faces), edges=sorted(edges),
         points=sorted({i for face in faces for i in face}),
         surfaces=surfaces, materials=linked['materials'] if linked else [],
         details=dict(format=asset['label'], vertices=len(vertices), triangles=len(faces)),
         note=note, settings=dict(asset['preview_settings'], mesh=slot))
+    if animation:
+        result['animation'] = animation
+    return result

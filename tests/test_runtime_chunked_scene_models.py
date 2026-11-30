@@ -1,4 +1,5 @@
 """Runtime-backed scene models reject changed or uncorroborated sources."""
+import hashlib
 import struct
 
 import pytest
@@ -7,6 +8,7 @@ from decompassets import formats
 from decompassets.n64 import runtime_chunked_scene_models as scene
 
 from .test_chunked_scene_models import directory
+from .test_runtime_packed_frame_groups import fixture as group_fixture
 
 
 def fixture(monkeypatch):
@@ -85,3 +87,38 @@ def test_pose_preview_keeps_material_topology_and_rejects_mismatch(monkeypatch):
     pose['surfaces'] = [dict(indices=[0, 2, 1])]
     with pytest.raises(formats.AssetError):
         scene.preview(image, asset, {'mesh': 0})
+
+
+def test_frame_group_preview_revalidates_source_and_emits_vertex_frames(monkeypatch):
+    image, _raw, samples = fixture(monkeypatch)
+    asset = scene.regions(image, [b''.join(samples)])[0]
+    normal = scene.preview(image, asset, {'mesh': 0})
+    table, _, _, total, table_end, _ = group_fixture()
+    image = bytearray(image+bytes(3072))
+    header, unique, count = 3500, 16, len(normal['vertices'])
+    start = header-total*unique*6
+    image[start:header] = bytes(i % 256 for i in range(header-start))
+    struct.pack_into('>IH', image, header, count, unique)
+    struct.pack_into(f'>{count}H', image, header+6, *range(count))
+    image = bytes(image)
+    asset['digest'] = hashlib.sha256(image[:asset['stream_size']]).hexdigest()
+    block = dict(end=asset['stream_size'], group=True)
+    original_unpack = scene.rnc.unpack_chunked
+    monkeypatch.setattr(scene.rnc, 'chunked', lambda *_args, **_kwargs: block)
+    monkeypatch.setattr(scene.rnc, 'unpack_chunked',
+                        lambda data, selected, *args, **kwargs: table if selected.get('group')
+                        else original_unpack(data, selected, *args, **kwargs))
+    monkeypatch.setattr(scene.runtime_f3dlx_packed_frames, 'preview', lambda *_args: normal)
+    pose = dict(meshes=[dict(source_header=header)])
+    group = dict(stream=0, stream_size=asset['stream_size'], digest=asset['digest'], table=2,
+                 table_end=table_end, count=total, pose=pose,
+                 frames_digest=hashlib.sha256(image[start:header+6+2*count]).hexdigest())
+    asset['meshes'][0].update(frame_group=group, group_index=2)
+    result = scene.preview(image, asset, {'mesh': 0})
+    assert result['animation']['frames'] == 4
+    assert len(result['animation']['vertex_frames']) == 4
+    assert result['vertices'][0] == [image[start+8*unique*6+k*2]-128 for k in range(3)]
+    changed = bytearray(image)
+    changed[start+10*unique*6] ^= 1
+    with pytest.raises(formats.AssetError):
+        scene.preview(bytes(changed), asset, {'mesh': 0})
