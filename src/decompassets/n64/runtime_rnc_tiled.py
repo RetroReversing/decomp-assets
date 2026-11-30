@@ -15,6 +15,7 @@ _MAX_GROUPS = 256
 _MAX_TILES = 8192
 _MAX_CAPTURES = 64
 _MAX_CAPTURE_BYTES = 16 * 1024 * 1024
+_MAX_MATCHES = 16
 
 
 def _observed(ram, commands, check):
@@ -133,7 +134,7 @@ def observations(snapshots, *, check=lambda: None):
 
 
 def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
-    """Find captured complete image and palette bytes inside a unique RNC block."""
+    """Find complete image and palette bytes, retaining bounded ambiguous sources."""
     captured = observations(snapshots, check=check)
     if not captured:
         return []
@@ -159,18 +160,28 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             continue
         for index, (pixels, palette, width, height) in enumerate(captured):
             target = pixels + palette
-            at = data.find(target)
-            if at >= 0:
+            at = -1
+            while len(matches[index]) <= _MAX_MATCHES:
+                at = data.find(target, at+1)
+                if at < 0:
+                    break
                 matches[index].append((start, used, at, width, height))
-                if data.find(target, at+1) >= 0:
-                    matches[index].append((start, used, at, width, height))
     grouped = defaultdict(list)
     for match in matches:
-        if len(match) == 1:
-            start, used, at, width, height = match[0]
+        if not 1 <= len(match) <= _MAX_MATCHES:
+            continue
+        candidates = [dict(offset=start, decoded_offset=at) for start, _, at, _, _ in match]
+        reason = ('Complete runtime tiled pixels and palette match multiple checksum-validated RNC locations; '
+                  'which location supplied the runtime image is unknown.' if len(match) > 1 else
+                  'A complete runtime tiled load and adjacent 256-color palette match one checksum-validated RNC resource.')
+        seen = set()
+        for start, used, at, width, height in match:
+            if (start, used) in seen:
+                continue  # identical pixels in one resource need only one preview
+            seen.add((start, used))
             grouped[(start, used)].append(dict(offset=at, width=width, height=height,
                                                palette_offset=at+width*height, frames=1, palettes=1,
-                                               palette_entries=[256],
+                                               palette_entries=[256], source_candidates=candidates, reason=reason,
                                                levels=[dict(width=width, height=height, offset=0)],
                                                preview_settings=dict(format='ci8', width=width, height=height,
                                                                      offset=at)))
@@ -182,7 +193,9 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                            digest=hashlib.sha256(image[start:start+used]).hexdigest(), textures=textures,
                            texture_count=len(textures), format='ci8', width=first['width'], height=first['height'],
                            frames=1, palettes=1, preview_settings=dict(source='rom', format='auto', offset=start),
-                           reason='A complete runtime tiled load and adjacent 256-color palette match one checksum-validated RNC resource.'))
+                           reason=('At least one captured texture matches multiple RNC locations; its runtime source is unknown.'
+                                   if any(len(texture['source_candidates']) > 1 for texture in textures) else
+                                   'A complete runtime tiled load and adjacent 256-color palette match one checksum-validated RNC resource.')))
     return result
 
 
@@ -209,6 +222,6 @@ def preview(image, asset, selection):
         raise formats.AssetError('The compressed texture settings changed. Scan ROM Explorer again.') from None
     result = formats.preview(data, dict(format='ci8', width=width, height=height, offset=offset,
                                         palette_offset=palette, palette_format='rgba5551-be'))
-    result['details']['note'] = asset['reason']
+    result['details']['note'] = item.get('reason', asset['reason'])
     result['settings'] = dict(source='rom', format='auto', offset=start, texture=index)
     return result
