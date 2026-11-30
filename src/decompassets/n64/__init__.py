@@ -6,6 +6,7 @@
 - runtime_lsb_lz.py: captured CI4 tiles in bounded LSB-first LZ streams.
 - runtime_ring12_indexed.py: captured CI4 and CI8 textures in bounded ring-LZ records.
 - runtime_ring12_local_models.py: captured local meshes in bounded ring-LZ records.
+- runtime_repeated_models.py: captured local meshes with repeated cartridge vertex copies.
 - runtime_generated_lz_models.py: captured generated meshes backed by compressed position tables.
 - runtime_ring12_models.py: task-reached local meshes backed by ring-LZ resources.
 - runtime_lzo_block_ci4.py: captured CI4 textures in LZO resources after nibble and palette conversion.
@@ -996,6 +997,8 @@ def preview(data, asset, selection):
     from . import runtime_rle_sprites
     if asset.get('layout') == runtime_rle_sprites.LAYOUT:return runtime_rle_sprites.preview(data,asset,selection)
     if asset.get('layout') == runtime_zip_models.LAYOUT:return runtime_zip_models.preview(data,asset,selection)
+    from . import runtime_repeated_models
+    if asset.get('layout') == runtime_repeated_models.LAYOUT:return runtime_repeated_models.preview(data,asset,selection)
     if asset.get('layout') in (table_lz_graphics.TEXTURES,ring12_graphics.TEXTURES,runtime_packed_graphics.MIO_TEXTURES,runtime_packed_graphics.ERZ_TEXTURES,runtime_packed_graphics.RNC_TEXTURES,runtime_packed_graphics.DEFLATE_TEXTURES,runtime_packed_graphics.EDL_TEXTURES,runtime_yay_graphics.LAYOUT,block16_graphics.TEXTURES):return table_lz_graphics.preview(data,asset,selection)
     if asset.get('layout') == indexed_deflate_models.LAYOUT:return indexed_deflate_models.preview(data,asset,selection)
     if asset.get('layout') == indexed_be_textures.LAYOUT:return indexed_be_textures.preview(data,asset,selection)
