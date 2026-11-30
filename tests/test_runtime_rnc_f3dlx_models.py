@@ -104,3 +104,19 @@ def test_malformed_triangle_header_discards_group(monkeypatch):
     monkeypatch.setattr(model.runtime_task_textures, '_task_info', lambda _, at: (64, 1) if at == 0 else None)
     monkeypatch.setattr(model.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: commands)
     assert model.observations([ram]) == []
+
+
+def test_vertices_loaded_under_different_matrices_do_not_form_one_mesh(monkeypatch):
+    points = [vertex(0, 0, 0), vertex(10, 0, 0), vertex(0, 10, 0), vertex(0, 0, 10)]
+    ram = bytearray(512)
+    ram[:4] = b'\0\0\0\1'
+    ram[128:192] = b''.join(points)
+    load_all = 0x04000000 | (4 << 10) | (4*16-1)
+    load_one = 0x04000000 | (2 << 17) | (1 << 10) | 15
+    triangle = (0xb1000204, 0x00000206)
+    commands = b''.join(struct.pack('>II', *x) for x in [
+        (load_all, 0x80000080), (0x01000000, 0), (load_one, 0x800000a0),
+        triangle, triangle, (0xb8000000, 0)])
+    monkeypatch.setattr(model.runtime_task_textures, '_task_info', lambda _, at: (64, 1) if at == 0 else None)
+    monkeypatch.setattr(model.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: commands)
+    assert model.observations([ram]) == []
