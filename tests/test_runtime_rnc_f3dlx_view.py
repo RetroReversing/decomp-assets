@@ -150,6 +150,7 @@ def test_materials_require_checked_texture_source_and_known_uv_state(monkeypatch
     asset, = view.regions(bytes(image), [ram])
     result = view.preview(bytes(image), asset, {'mesh': 0})
     assert len(result['materials']) == 1
+    original_image = result['materials'][0]['image']
     assert result['materials'][0]['image'].startswith('data:image/png;base64,')
     assert all(surface['material'] == 0 for surface in result['surfaces'])
     origin = result['vertices'].index((0, 0, 0))
@@ -158,6 +159,22 @@ def test_materials_require_checked_texture_source_and_known_uv_state(monkeypatch
     contents[64] = pixels+bytes(32)
     with pytest.raises(formats.AssetError):
         view.preview(bytes(image), asset, {'mesh': 0})
+    # Captured palette edits may be displayed when most source colours agree.
+    captured = palette[:2] + b'\xff'*4 + palette[6:24] + b'\xff'*8
+    tile = (pixels, captured, 4, 4, 'rgba5551-be', 'repeat')
+    contents[64] = pixels+palette
+    variant, = view.regions(bytes(image), [ram])
+    material = variant['meshes'][0]['materials'][0]
+    assert material['captured_palette'] == captured.hex()
+    result = view.preview(bytes(image), variant, {'mesh': 0})
+    assert 'captured at runtime' in result['note']
+    assert result['materials'][0]['image'] != original_image
+    material['captured_palette'] = '00'
+    with pytest.raises(formats.AssetError):
+        view.preview(bytes(image), variant, {'mesh': 0})
+    tile = (pixels, b'\xff'*32, 4, 4, 'rgba5551-be', 'repeat')
+    unrelated, = view.regions(bytes(image), [ram])
+    assert not unrelated['meshes'][0]['materials']
     # Generated texture coordinates cannot be derived from the packed vertices.
     contents[64] = pixels+palette
     generated = struct.pack('>IIII', 0xb7000000, 0x40000, 0xbb000001, 0x80008000)

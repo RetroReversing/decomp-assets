@@ -247,13 +247,19 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         for tile, found in tile_matches.items():
             if found is None:
                 continue
-            needle = tile[0] + tile[1]
+            needle = tile[0]
             at = raw.find(needle)
             while at >= 0:
-                found.append((start, at))
-                if len(found) > _MAX_SOURCES:
-                    tile_matches[tile] = None
-                    break
+                palette = raw[at+len(needle):at+len(needle)+32]
+                # Runtime palette edits are retained only when a checked source
+                # has the full pixels and a substantially matching adjacent palette.
+                equal = [palette[i:i+2] for i in range(0, 32, 2)
+                         if len(palette) == 32 and palette[i:i+2] == tile[1][i:i+2]]
+                if palette == tile[1] or len(equal) >= 8 and len(set(equal)) >= 4:
+                    found.append((start, at, palette == tile[1]))
+                    if len(found) > _MAX_SOURCES:
+                        tile_matches[tile] = None
+                        break
                 at = raw.find(needle, at+1)
         resources[start] = used, hashlib.sha256(raw).hexdigest()
     by_source = {}
@@ -273,12 +279,14 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                 if len(materials) >= 32:
                     face_materials.append(None)
                     continue
-                source, offset = found[0]
+                source, offset, exact = min(found, key=lambda item: not item[2])
                 size, digest = resources[source]
                 material_indices[tile] = len(materials)
                 materials.append(dict(source=source, size=size, digest=digest, offset=offset,
                                       width=tile[2], height=tile[3], palette_format=tile[4],
                                       wrap=tile[5], source_count=len(found)))
+                if not exact:
+                    materials[-1]['captured_palette'] = tile[1].hex()
             face_materials.append(material_indices[tile])
         key = data, tuple(matrices), tuple(scales), tuple(tuple(face) for face in faces), tuple(tiles)
         for source in sources:
@@ -338,8 +346,19 @@ def preview(image, asset, selection):
                     or not 1 <= width <= 1024 or not 1 <= height <= 1024 or offset < 0
                     or source['wrap'] not in ('clamp', 'mirror', 'repeat')):
                 raise ValueError
+            palette_offset = offset+(width+1)//2*height
+            if 'captured_palette' in source:
+                palette = bytes.fromhex(source['captured_palette'])
+                if len(palette) != 32 or palette_offset+32 > len(texture):
+                    raise ValueError
+                original = texture[palette_offset:palette_offset+32]
+                equal = [palette[i:i+2] for i in range(0, 32, 2) if palette[i:i+2] == original[i:i+2]]
+                if len(equal) < 8 or len(set(equal)) < 4:
+                    raise ValueError
+                texture = texture + palette
+                palette_offset = len(texture)-32
             options = dict(format='ci4', width=width, height=height, offset=offset,
-                           palette_offset=offset+(width+1)//2*height, palette_format=source['palette_format'])
+                           palette_offset=palette_offset, palette_format=source['palette_format'])
             payload = formats.preview(texture, options)['data_url']
             budget += len(payload)
             if budget > 16*1024*1024:
@@ -369,6 +388,8 @@ def preview(image, asset, selection):
         note += ' The captured mesh also matches other compressed resources; its source is unknown.'
     if any(source.get('source_count', 1) > 1 for source in sources):
         note += ' Some captured textures match multiple compressed resources; their sources are unknown.'
+    if any('captured_palette' in source for source in sources):
+        note += ' Some palette colours were captured at runtime and differ from the source resource.'
     return dict(media='model', vertices=vertices, triangles=len(faces), edges=sorted(edges),
                 points=sorted({i for face in faces for i in face}),
                 surfaces=surfaces, materials=materials, details=dict(format=asset['label'], vertices=len(vertices), triangles=len(faces)),
