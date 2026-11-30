@@ -140,3 +140,29 @@ def test_chunked_music_preview_checks_all_sources(monkeypatch):
     asset['digest'] = digest(b'damaged page')
     with pytest.raises(formats.AssetError):
         music.preview(image, asset, {'sample': 1})
+
+
+def test_standard_score_can_preview_output_checked_controls(monkeypatch):
+    from decompassets.n64 import audio, compact_midi_render, rnc_b1_audio
+
+    data = blocks([bytes(8), blocks([sequence(60), sequence(62)])])
+    controls = b'B1'+bytes(64)
+    image = bytes(range(128))
+    digest = lambda value: hashlib.sha256(value).hexdigest()
+    asset = dict(offset=1, size=19, digest=digest(data), control=2, control_size=20,
+                 control_digest=digest(controls), table_offset=32, table_size=32,
+                 table_digest=digest(image[32:64]), sequences=music.score_rows(data),
+                 preview_settings=dict(source='rom', format='auto', offset=1))
+    def unpack(_image, at, **_kwargs):
+        if at == 2:
+            raise rnc.RncError('packed checksum differs')
+        return data, 19
+    monkeypatch.setattr(rnc, 'unpack_at', unpack)
+    monkeypatch.setattr(rnc_b1_audio, '_read', lambda *_args: (controls, 20, []))
+    monkeypatch.setattr(audio, 'bank', lambda *_args, **_kwargs: dict(programs={}, instrument_counts={0: 1}))
+    monkeypatch.setattr(compact_midi_render, 'render', lambda *_args, **_kwargs:
+                        (bytes(16), dict(mixed_notes=0, skipped_notes=1, truncated=False)))
+    assert music.preview(image, asset, {'sample': 1})['details']['sample'] == 1
+    asset['control_digest'] = digest(b'different controls')
+    with pytest.raises(formats.AssetError):
+        music.preview(image, asset, {'sample': 1})
