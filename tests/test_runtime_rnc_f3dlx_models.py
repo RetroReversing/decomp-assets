@@ -80,3 +80,27 @@ def test_source_overflow_skips_only_ambiguous_mesh(monkeypatch):
     assert len(asset['meshes']) == 1
     assert asset['meshes'][0]['source_count'] == 1
     assert asset['meshes'][0]['triangles'] == 3
+
+
+def test_oblique_planar_faces_are_not_claimed_as_three_dimensional(monkeypatch):
+    a, b, c, d = (vertex(0, 0, 0), vertex(10, 0, 10), vertex(0, 10, 10), vertex(10, 10, 20))
+    monkeypatch.setattr(model, 'observations', lambda *_args, **_kwargs: [[(a, b, c), (b, d, c), (a, c, d)]])
+    image = bytearray(64)
+    image[:4] = b'RNC\x01'
+    struct.pack_into('>II', image, 4, 64, 1)
+    monkeypatch.setattr(model.rnc, 'unpack_at', lambda *_args, **_kwargs: (a+b+c+d, 19))
+    assert model.regions(bytes(image), [b'']) == []
+
+
+def test_malformed_triangle_header_discards_group(monkeypatch):
+    points = [vertex(0, 0, 0), vertex(10, 0, 0), vertex(0, 10, 0), vertex(0, 0, 10)]
+    ram = bytearray(512)
+    ram[:4] = b'\0\0\0\1'
+    ram[128:192] = b''.join(points)
+    load = 0x04000000 | (4 << 10) | (4*16-1)
+    commands = b''.join(struct.pack('>II', *x) for x in [
+        (load, 0x80000080), (0xb1000204, 0x00000206),
+        (0xb1000204, 0x01000206), (0xb8000000, 0)])
+    monkeypatch.setattr(model.runtime_task_textures, '_task_info', lambda _, at: (64, 1) if at == 0 else None)
+    monkeypatch.setattr(model.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: commands)
+    assert model.observations([ram]) == []

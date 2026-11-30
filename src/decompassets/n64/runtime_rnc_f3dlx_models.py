@@ -3,7 +3,7 @@ import hashlib
 import struct
 
 from .. import formats, rnc
-from . import display_lists, runtime_rnc_chunk_models, runtime_task_textures
+from . import display_lists, runtime_rnc_chunk_models, runtime_task_textures, runtime_zip_models
 
 LAYOUT = 'runtime-rnc-f3dlx-model'
 _MAX_RESOURCE = 2 * 1024 * 1024
@@ -57,6 +57,9 @@ def observations(snapshots, *, check=lambda: None):
                     for i in range(count):
                         cache[first+i] = bytes(ram[address+16*i:address+16*(i+1)])
                 elif op in (0xb1, 0xbf):
+                    if pointer >> 24 or op == 0xbf and word & 0xffffff:
+                        valid = False
+                        continue
                     for triangle in ((word, pointer) if op == 0xb1 else (pointer,)):
                         slots = [(triangle >> shift) & 255 for shift in (16, 8, 0)]
                         if any(slot % 2 or slot//2 not in cache for slot in slots):
@@ -88,7 +91,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             if len(set(row)) == 3:
                 faces.append(row)
         points = [struct.unpack_from('>3h', vertex) for vertex in vertices]
-        if len(faces) < 3 or len(points) < 4 or any(len({p[a] for p in points}) < 2 for a in range(3)):
+        if len(faces) < 3 or not runtime_zip_models._nonplanar(points):
             continue
         candidates.append((vertices, faces))
     if not candidates:
