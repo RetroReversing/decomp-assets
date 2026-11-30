@@ -104,13 +104,23 @@ def preview(image, asset, selection):
             raise ValueError
     except (IndexError, KeyError, TypeError, ValueError, rnc.RncError):
         raise formats.AssetError('The compressed scene model changed. Scan ROM Explorer again.') from None
-    vertices, faces = model['vertices'], model['faces']
+    from . import chunked_scene_materials
+
+    linked = chunked_scene_materials.preview(image, block, member, model)
+    vertices = linked['vertices'] if linked else model['vertices']
+    surfaces = linked['surfaces'] if linked else [
+        dict(indices=face, uv=[[0,0]]*3, colors=[[255,255,255,255]]*3, material=None) for face in model['faces']]
+    faces = [surface['indices'] for surface in surfaces]
     edges = {tuple(sorted((face[i], face[(i+1)%3]))) for face in faces for i in range(3)}
-    note = 'Local geometry; scene placement, materials and animation are not reconstructed.'
+    note = ('Textures, UVs and supported primitive colors follow the scene commands; '
+            'lighting, combiner effects, scene placement and animation are not reconstructed.'
+            if linked else 'Local geometry; scene placement, materials and animation are not reconstructed.')
+    if linked and linked['partial']:
+        note += ' Some materials could not be reproduced.'
     if model['partial']:
         note += ' Some display lists could not be decoded and are omitted.'
     return dict(media='model', vertices=vertices, triangles=len(faces), edges=sorted(edges),
         points=sorted({i for face in faces for i in face}),
-        surfaces=[dict(indices=face, uv=[[0,0]]*3, colors=[[255,255,255,255]]*3, material=None) for face in faces],
-        materials=[], details=dict(format=asset['label'], vertices=len(vertices), triangles=len(faces)),
+        surfaces=surfaces, materials=linked['materials'] if linked else [],
+        details=dict(format=asset['label'], vertices=len(vertices), triangles=len(faces)),
         note=note, settings=dict(asset['preview_settings'], mesh=slot))
