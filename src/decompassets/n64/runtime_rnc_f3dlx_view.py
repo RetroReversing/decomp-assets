@@ -216,7 +216,9 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     wanted_tiles = {tile for _, _, tiles in candidates for tile in tiles if tile is not None}
     if len(wanted_tiles) > _MAX_RESOURCES or sum(len(tile[0]) + len(tile[1]) for tile in wanted_tiles) > _MAX_RESOURCE:
         wanted_tiles = set()
-    tile_matches = {tile: [] for tile in wanted_tiles}
+    # Exact matches and captured palette variants have separate ambiguity
+    # limits, so many approximate variants cannot hide a unique exact source.
+    tile_matches = {tile: [[], []] for tile in wanted_tiles}
     matches, resources = [[] for _ in candidates], {}
     pos = expanded = checked = 0
     while (pos := image.find(b'RNC\x01', pos)) >= 0:
@@ -244,8 +246,8 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                 matches[i].append(start)
                 if len(matches[i]) > _MAX_SOURCES:
                     matches[i] = None
-        for tile, found in tile_matches.items():
-            if found is None:
+        for tile, variants in tile_matches.items():
+            if all(found is None for found in variants):
                 continue
             needle = tile[0]
             at = raw.find(needle)
@@ -256,10 +258,12 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                 equal = [palette[i:i+2] for i in range(0, 32, 2)
                          if len(palette) == 32 and palette[i:i+2] == tile[1][i:i+2]]
                 if palette == tile[1] or len(equal) >= 8 and len(set(equal)) >= 4:
-                    found.append((start, at, palette == tile[1]))
-                    if len(found) > _MAX_SOURCES:
-                        tile_matches[tile] = None
-                        break
+                    kind = 0 if palette == tile[1] else 1
+                    found = variants[kind]
+                    if found is not None:
+                        found.append((start, at))
+                        if len(found) > _MAX_SOURCES:
+                            variants[kind] = None
                 at = raw.find(needle, at+1)
         resources[start] = used, hashlib.sha256(raw).hexdigest()
     by_source = {}
@@ -271,7 +275,10 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         scales = [vertex[2] if vertex[3] is False else None for vertex in vertices]
         materials, material_indices, face_materials = [], {}, []
         for tile in tiles:
-            found = tile_matches.get(tile)
+            variants = tile_matches.get(tile)
+            # An overflow of exact sources is itself ambiguous; do not fall
+            # back to a less certain palette variant in that case.
+            found = variants[0] if variants and variants[0] else variants[1] if variants and variants[0] is not None else None
             if not found:
                 face_materials.append(None)
                 continue
@@ -279,7 +286,8 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                 if len(materials) >= 32:
                     face_materials.append(None)
                     continue
-                source, offset, exact = min(found, key=lambda item: not item[2])
+                source, offset = found[0]
+                exact = bool(variants[0])
                 size, digest = resources[source]
                 material_indices[tile] = len(materials)
                 materials.append(dict(source=source, size=size, digest=digest, offset=offset,

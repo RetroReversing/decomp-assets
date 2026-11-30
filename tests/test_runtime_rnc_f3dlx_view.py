@@ -193,3 +193,33 @@ def test_merging_local_and_view_models_keeps_material_variants():
     second = dict(local, meshes=[dict(common, materials=[dict(source=20)])])
     result, = runtime_packed_graphics._merge_f3dlx_models([local], [first, second, first])
     assert [m['materials'][0]['source'] for m in result['meshes']] == [10, 20]
+
+
+def test_many_palette_variants_do_not_hide_a_unique_exact_source(monkeypatch):
+    ram, points = task(monkeypatch)
+    original = view.runtime_task_textures._trace_f3dex1(None)
+    state = struct.pack('>IIII', 0xb6000000, 0x40000, 0xbb000001, 0x80008000)
+    monkeypatch.setattr(view.runtime_task_textures, '_trace_f3dex1', lambda *_args, **_kwargs: state + original)
+    pixels, palette = bytes([0x12]*8), bytes(range(32))
+    tile = (pixels, palette, 4, 4, 'rgba5551-be', 'repeat')
+    monkeypatch.setattr(view, '_draw_materials', lambda *_: {48: tile, 56: tile})
+    image = bytearray(64*20)
+    contents = {0: b''.join(points)}
+    for i in range(20):
+        at = 64*i
+        image[at:at+4] = b'RNC\x01'
+        struct.pack_into('>II', image, at+4, 64, 1)
+        if i:
+            contents[at] = pixels + (palette if i == 19 else palette[:20] + b'\xff'*12)
+    monkeypatch.setattr(view.rnc, 'unpack_at', lambda _image, at, **_kwargs: (contents[at], 19))
+    asset, = view.regions(bytes(image), [ram])
+    material, = asset['meshes'][0]['materials']
+    assert material['source'] == 19*64
+    assert material['source_count'] == 1
+    assert 'captured_palette' not in material
+    # Ambiguous exact sources must not be replaced with a weaker variant.
+    for i in range(1, 19):
+        contents[64*i] = pixels + palette
+    contents[19*64] = pixels + palette[:20] + b'\xff'*12
+    asset, = view.regions(bytes(image), [ram])
+    assert not asset['meshes'][0]['materials']
