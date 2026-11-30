@@ -693,6 +693,7 @@ def preview(data, asset, selection):
         rnx_atlas,
         romdisk_art,
         romdisk_speech,
+        runtime_chunked_scene_models,
         runtime_deflate_ci8,
         runtime_direct_models,
         runtime_float_models,
@@ -813,6 +814,7 @@ def preview(data, asset, selection):
     if asset.get('layout')==runtime_tiled_textures.LAYOUT:return runtime_tiled_textures.preview(data,asset,selection)
     if asset.get('layout')==runtime_tiled_textures.CI4_LAYOUT:return runtime_tiled_textures.preview_ci4(data,asset,selection)
     if asset.get('layout')==runtime_float_models.LAYOUT:return runtime_float_models.preview(data,asset,selection)
+    if asset.get('layout')==runtime_chunked_scene_models.LAYOUT:return runtime_chunked_scene_models.preview(data,asset,selection)
     if asset.get('layout')==runtime_lzo_block_ci4.LAYOUT:return runtime_lzo_block_ci4.preview(data,asset,selection)
     if asset.get('layout')==runtime_indexed_archive_textures.LAYOUT:return runtime_indexed_archive_textures.preview(data,asset,selection)
     if asset.get('layout')==runtime_rnc_scl_textures.LAYOUT:return runtime_rnc_scl_textures.preview(data,asset,selection)

@@ -69,6 +69,7 @@ def _member(raw, start, end, index, check):
         return None
     source = raw[va+8:vb]
     stack, meshes, visits, partial = [(*parts[3], 0)], [], 0, False
+    vertex_total = face_total = 0
     while stack:
         check()
         lo, hi, depth = stack.pop()
@@ -81,6 +82,10 @@ def _member(raw, start, end, index, check):
         if len(children) == 2:
             mesh = _mesh(raw, children[0], children[1], source)
             if mesh:
+                vertex_total += len(mesh[1])
+                face_total += len(mesh[2])
+                if vertex_total > _MAX_VERTICES or face_total > _MAX_FACES:
+                    return None
                 meshes.append(mesh)
                 continue
             if raw[children[0][0]:children[0][0]+1] == b'\x04':

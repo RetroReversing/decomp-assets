@@ -64,3 +64,8 @@ def test_partial_geometry_discloses_an_unverified_list():
     struct.pack_into('>I', raw, reloc+12, 1)
     result, = chunked_scene_models.models(bytes(raw))
     assert result['partial'] and result['faces'] == [(0, 1, 2)]
+
+
+def test_geometry_budget_rejects_an_oversized_member(monkeypatch):
+    monkeypatch.setattr(chunked_scene_models, '_MAX_FACES', 0)
+    assert chunked_scene_models.models(fixture()) == []
