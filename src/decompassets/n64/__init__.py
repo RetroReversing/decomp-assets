@@ -3,6 +3,7 @@
 - textures.py: indexed texture banks (CI4/CI8, RGBA32, the six-level RGBA16 mipmap layout), raw or RNC-packed.
 - constructed_resource_textures.py: indexed packed textures identified by loader and drawing code.
 - runtime_packed_tiles.py: captured CI4 tiles in bounded byte-coded resources.
+- runtime_rnc_music.py: captured audio-event links to compressed scores and instrument banks.
 - runtime_lsb_lz.py: captured CI4 tiles in bounded LSB-first LZ streams.
 - runtime_ring12_indexed.py: captured CI4 and CI8 textures in bounded ring-LZ records.
 - runtime_ring12_local_models.py: captured local meshes in bounded ring-LZ records.
@@ -695,6 +696,7 @@ def preview(data, asset, selection):
         runtime_lzw_textures,
         runtime_packed_graphics,
         runtime_packed_tiles,
+        runtime_rnc_music,
         runtime_rnc_scl_textures,
         runtime_sprite_streams,
         runtime_textures,
@@ -754,6 +756,7 @@ def preview(data, asset, selection):
     if asset.get('layout')=='uso-audio':return uso_audio.preview(data,asset,selection)
     if asset.get('layout')=='uso-polygon-models':return uso_models.preview(data,asset,selection)
     if asset.get('layout') == rnc_control_audio.LAYOUT:return rnc_control_audio.preview(data,asset,selection)
+    if asset.get('layout') == runtime_rnc_music.LAYOUT:return runtime_rnc_music.preview(data,asset,selection)
     if asset.get('layout') in ('iguana-dean','iguana-compact-midi','iguana-chunked-bank','iguana-chunked-midi','iguana-mixed-bank'):return iguana_audio.preview(data,asset,selection)
     if asset.get('layout') == packed_model_tables.LAYOUT:return packed_model_tables.preview(data,asset,selection)
     if asset.get('layout') == rle_texture_tables.LAYOUT:return rle_texture_tables.preview(data,asset,selection)
