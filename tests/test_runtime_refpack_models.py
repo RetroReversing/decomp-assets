@@ -25,3 +25,26 @@ def test_runtime_geometry_requires_full_records_and_unchanged_resource(monkeypat
     assets[0]['meshes'][0]['faces'][0][0] = 999
     with pytest.raises(formats.AssetError):
         models.preview(image, assets[0], {})
+
+
+def test_generated_vertices_require_many_positions_and_revalidate_the_resource(monkeypatch):
+    from .test_shpn_images import literal
+
+    positions = [struct.pack('>3h', i*3, (i*i)%97, (i*7)%53) for i in range(24)]
+    source = b''.join(p + bytes([i+1])*10 for i,p in enumerate(positions))
+    vertices = [p + bytes([i+64])*10 for i,p in enumerate(positions)]
+    faces = [tuple(vertices[(i+j)%24] for j in (0,1,2)) for i in range(24)]
+    image = literal(source)
+    monkeypatch.setattr(models.runtime_rnc_chunk_models, 'observations', lambda *_: [faces])
+    asset, = models.regions(image, [b'ram'])
+    assert asset['layout'] == models.POSITION_LAYOUT
+    preview = models.preview(image, asset, {})
+    assert len(preview['vertices']) == 24 and preview['triangles'] == 24
+    assert not preview['materials'] and 'not reconstructed' in preview['note']
+    damaged = bytearray(image);damaged[20] ^= 1
+    with pytest.raises(formats.AssetError):
+        models.preview(bytes(damaged), asset, {})
+    monkeypatch.setattr(models.runtime_rnc_chunk_models, 'observations', lambda *_: [faces[:8]])
+    assert not models.regions(image, [b'ram'])
+    monkeypatch.setattr(models.runtime_rnc_chunk_models, 'observations', lambda *_: [[faces[0]]*24])
+    assert not models.regions(image, [b'ram'])
