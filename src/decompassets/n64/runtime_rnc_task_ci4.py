@@ -15,13 +15,12 @@ _MAX_CAPTURE_BYTES = 64 * 1024 * 1024
 
 
 def observations(snapshots, *, check=lambda: None):
-    """Keep only complete task-drawn tiles with an adjacent full palette."""
+    """Keep complete task-drawn tiles with their captured full palette."""
     result = set()
     total = 0
     for pixels, palette, item in runtime_task_textures.observations(snapshots, check=check):
         if (item.get('fmt') != 'ci4' or item.get('swapped') or not palette or len(palette) != 32
                 or item.get('palette_space') != item.get('space')
-                or item.get('palette_address') != item.get('address') + len(pixels)
                 or not 8 <= item['width'] <= 1024 or not 2 <= item['height'] <= 512
                 or len(pixels) != ((item['width']+1)//2)*item['height']
                 or len(set(pixels)) < 4 or len(set(palette)) < 4):
@@ -92,7 +91,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                            digest=hashlib.sha256(image[start:start+size]).hexdigest(), textures=textures,
                            texture_count=len(textures), format='ci4', width=first['width'], height=first['height'],
                            frames=1, palettes=1, preview_settings=dict(source='rom', format='auto', offset=start),
-                           reason='Complete captured pixels and adjacent palette match a checksum-validated RNC resource.'))
+                           reason='Complete captured pixels and palette match adjacent bytes in a checksum-validated RNC resource.'))
     return result
 
 

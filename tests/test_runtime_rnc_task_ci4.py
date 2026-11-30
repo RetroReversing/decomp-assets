@@ -14,12 +14,12 @@ def capture():
     return pixels, palette, item
 
 
-def test_capture_requires_complete_adjacent_palette_and_unswapped_pixels(monkeypatch):
+def test_capture_accepts_relocated_palette_but_requires_complete_unswapped_pixels(monkeypatch):
     pixels, palette, item = capture()
     monkeypatch.setattr(textures.runtime_task_textures, 'observations', lambda *_args, **_kwargs: [(pixels, palette, item)])
     assert len(textures.observations([b''])) == 1
     item['palette_address'] += 1
-    assert textures.observations([b'']) == []
+    assert len(textures.observations([b''])) == 1
     item['palette_address'] -= 1
     item['swapped'] = True
     assert textures.observations([b'']) == []
@@ -66,3 +66,17 @@ def test_same_pixels_with_distinct_palette_formats_keep_distinct_settings(monkey
     monkeypatch.setattr(textures.rnc, 'unpack_at', lambda *_args, **_kwargs: (pixels+palette, 19))
     asset, = textures.regions(bytes(image), [b''])
     assert [item['preview_settings']['palette_format'] for item in asset['textures']] == ['rgba5551-be', 'ia16']
+
+
+def test_separate_runtime_palette_still_requires_adjacent_source_bytes(monkeypatch):
+    pixels, palette, item = capture()
+    item['palette_address'] = 0x3000
+    monkeypatch.setattr(textures.runtime_task_textures, 'observations', lambda *_args, **_kwargs: [(pixels, palette, item)])
+    image = bytearray(128)
+    image[:4] = b'RNC\x01'
+    struct.pack_into('>II', image, 4, 80, 1)
+    monkeypatch.setattr(textures.rnc, 'unpack_at', lambda *_args, **_kwargs: (pixels+b'gap'+palette, 19))
+    assert textures.regions(bytes(image), [b'']) == []
+    monkeypatch.setattr(textures.rnc, 'unpack_at', lambda *_args, **_kwargs: (pixels+palette, 19))
+    asset, = textures.regions(bytes(image), [b''])
+    assert textures.preview(bytes(image), asset, {'texture': 0})['media'] == 'image'
