@@ -156,7 +156,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
             del mesh['_key']
         used, digest = resources[start]
         result.append(dict(offset=start, size=used, kind='3d model', media='model', layout=LAYOUT,
-                           label='Runtime-backed RNC geometry', confidence='validated', digest=digest,
+                           label='Runtime-backed RNC geometry', confidence='validated', digest=digest, capture_schema=2,
                            meshes=meshes, vertices=sum(m['vertices'] for m in meshes),
                            triangles=sum(m['triangles'] for m in meshes),
                            preview_settings=dict(source='rom', format='auto', offset=start),
@@ -166,6 +166,8 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
 
 
 def preview(image, asset, selection):
+    if asset.get('capture_schema') != 2:
+        raise formats.AssetError('This model needs a new scan to validate its vertex transforms. Scan ROM Explorer again.')
     try:
         raw, used = rnc.unpack_at(image, asset['offset'], max_output=_MAX_RESOURCE, max_packed=_MAX_RESOURCE)
         if used != asset['size'] or hashlib.sha256(raw).hexdigest() != asset['digest']:
