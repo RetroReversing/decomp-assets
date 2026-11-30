@@ -44,3 +44,23 @@ def test_unreached_or_changed_vertex_is_not_exposed():
         changed[offset] ^= 1
         assert not any(a.get('layout') == runtime_edl_models.LAYOUT
                        for a in runtime_packed_graphics.regions(image, [changed]))
+
+
+def test_generated_task_faces_require_unique_positions_and_loaded_resource():
+    data = bytearray(range(256))
+    points = ((1, 2, 3), (101, 2, 3), (1, 102, 3), (1, 2, 103))
+    vertices = []
+    for index, point in enumerate(points):
+        at = 40+index*12
+        struct.pack_into('>3h', data, at, *point)
+        vertices.append(bytes(data[at:at+6])+bytes(10))
+    group = [tuple(vertices[i] for i in face) for face in ((0, 1, 2), (0, 1, 3), (0, 2, 3))]
+    ram = bytes(0x100)+bytes(data)+bytes(0x100)
+    points = {v[:6] for v in vertices}
+    meshes = runtime_edl_models.task_meshes(bytes(data), [(ram, [group], points)], lambda: None)
+    assert len(meshes) == 1 and meshes[0]['triangles'] == 3
+    changed = bytearray(data)
+    changed[40] ^= 1
+    assert not runtime_edl_models.task_meshes(bytes(changed), [(ram, [group], points)], lambda: None)
+    duplicate = ram + bytes(data)
+    assert not runtime_edl_models.task_meshes(bytes(data), [(duplicate, [group], points)], lambda: None)
