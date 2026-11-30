@@ -75,6 +75,18 @@ def test_directory_requires_unique_names_and_matching_wave_files():
     assert not lzo_resource_audio.regions(damaged)
 
 
+def test_directory_ignores_bytes_after_filename_terminators():
+    image, _ = archive()
+    table = int.from_bytes(image[8:12], 'big')
+    dirty = bytearray(image)
+    dirty[table+len(b'test.ptr')+1:table+24] = b'old/source/path'[:24-len(b'test.ptr')-1]
+    banks = lzo_resource_audio.regions(dirty)
+    assert len(banks) == 1
+    assert any(wav(ptr_audio.preview(dirty, banks[0], {'sample': 0}))[2])
+    dirty[table:table+24] = b'a'*24
+    assert not list(lzo_resource_audio.directories(dirty))
+
+
 def test_named_compressed_song_uses_only_its_matching_bank_and_checks_changes():
     song, _ = lzari.unpack(_PACKED_SONG)
     image, entries = archive([(b'test.bin', song, _literal(song), 4)])

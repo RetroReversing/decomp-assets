@@ -31,7 +31,9 @@ def directories(image, *, check=lambda: None):
             at = base+table+i*40
             raw = bytes(image[at:at+24])
             name = raw.split(b'\0', 1)[0]
-            if not _NAME.fullmatch(name) or raw[len(name):] != bytes(24-len(name)):
+            # The filename is NUL-terminated; some directory writers leave
+            # bytes from previous names or source paths after that terminator.
+            if not _NAME.fullmatch(name) or b'\0' not in raw:
                 break
             name = name.lower()
             unpacked, offset, kind, packed = struct.unpack_from('>4I', image, at+24)
