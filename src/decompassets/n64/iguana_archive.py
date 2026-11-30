@@ -8,12 +8,13 @@ from .. import rnc
 
 _START = re.compile(rb'CODE\.BIN\x00')
 _CHUNKED_START = re.compile(rb'bin/[A-Za-z0-9_./-]{1,96}/ingame\.bin\x00', re.I)
+_FRONTEND_START = re.compile(rb'bin/frontend\.bin\x00', re.I)
 _END = bytes.fromhex('ffffffff')
 _NAME = re.compile(rb'[!-~]{1,120}\x00')
 _MAX_MEMBERS = 1024
 
 
-def _directory(image, start, *, aligned, chunked=False):
+def _directory(image, start, *, aligned, chunked=False, frontend=False):
     cursor = start
     members = []
     for _ in range(_MAX_MEMBERS):
@@ -51,7 +52,9 @@ def _directory(image, start, *, aligned, chunked=False):
         if image[payload:payload+4] != b'RNC\x01':
             return None
         packed, = struct.unpack_from('>I', image, payload+8)
-        if members[0] != (b'code.bin',(packed+21)&~3):
+        if members[0] != (b'bin/frontend.bin' if frontend else b'code.bin',(packed+21)&~3):
+            return None
+        if frontend and (len(members) < 2 or members[1][0] != b'bin/ingame.bin'):
             return None
     files = {}
     ambiguous = set()
@@ -62,7 +65,20 @@ def _directory(image, start, *, aligned, chunked=False):
             ambiguous.add(name)
         files[name]=(payload,payload+size)
         payload+=size
-    return {name:span for name,span in files.items() if name not in ambiguous}
+    result = {name:span for name,span in files.items() if name not in ambiguous}
+    if frontend:
+        required = (b'bin/frontend.bin', b'bin/ingame.bin', b'sound/music.ctj', b'sound/music.tbj')
+        if any(name not in result for name in required):
+            return None
+        # A second independently checked program distinguishes this directory
+        # from incidental filenames; some copies have a stale packed checksum.
+        try:
+            for name in required[:2]:
+                lo, hi = result[name]
+                unpack_program(bytes(image[lo:hi]))
+        except rnc.RncError:
+            return None
+    return result
 
 
 def directories(image, *, check=lambda:None):
@@ -78,6 +94,13 @@ def directories(image, *, check=lambda:None):
         start = hit.start()-4
         if start>=0 and not start%4:
             result = _directory(image, start, aligned=True, chunked=True)
+            if result:
+                yield result
+    for hit in _FRONTEND_START.finditer(image):
+        check()
+        start = hit.start()-4
+        if start >= 0 and not start%4:
+            result = _directory(image, start, aligned=False, frontend=True)
             if result:
                 yield result
 

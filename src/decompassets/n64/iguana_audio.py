@@ -257,16 +257,41 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
     assets = []
     for directory in iguana_archive.directories(image,check=check):
         dean = _dean_program(image, directory, check)
-        control = directory.get(b'data/sound/music.ctl')
-        waves = directory.get(b'data/sound/music.tbl')
+        frontend = b'bin/frontend.bin' in directory
+        control = directory.get(b'sound/music.ctj' if frontend else b'data/sound/music.ctl')
+        waves = directory.get(b'sound/music.tbj' if frontend else b'data/sound/music.tbl')
         if control and waves:
             banks = _banks(image,control,waves,check=check,dean=dean)
             if not banks and (chunked := _chunked_bank(image, control, waves, check)):
                 banks = [chunked]
             assets.extend(banks)
-            members = [span for name, span in directory.items() if name.startswith(b'data/sound/') and name.endswith(b'.fsd')]
+            prefix = b'sound/' if frontend else b'data/sound/'
+            members = [span for name, span in directory.items() if name.startswith(prefix) and name.endswith(b'.fsd')]
             complete = [bank for bank in banks if not bank.get('partial_control')]
-            if len(complete) == 1 and len(members) == 1:
+            if frontend and len(members) == 1:
+                candidates = []
+                for bank in complete:
+                    catalog = _sequences(image, *members[0], bank, check)
+                    if not catalog:
+                        continue
+                    try:
+                        parsed = audio.bank(image, bank['offset'], relocation_base=bank['relocation'],
+                                            control_end=bank['control_end'], check=check)
+                    except audio.BankError:
+                        continue
+                    scores = [compact_midi.sequence(image[s['offset']:s['offset']+s['size']])[1]
+                              for s in catalog['samples'] if s['preview_available']]
+                    voices = [list(uv_sequences.note_voices(events, parsed['programs'],
+                                   instrument_count=parsed['instrument_counts'][0])) for events in scores]
+                    if voices and all(group and all(voice is not None for _, voice in group) for group in voices):
+                        candidates.append(catalog)
+                if len(candidates) == 1:
+                    catalog = candidates[0]
+                    catalog['confidence'] = 'inferred'
+                    catalog['reason'] = ('The named sequence file validates and exactly one checked music bank '
+                                         'covers its notes; the runtime bank selection is not established.')
+                    assets.append(catalog)
+            elif len(complete) == 1 and len(members) == 1:
                 if complete[0].get('layout') == 'iguana-chunked-bank':
                     catalog = _chunked_sequences(image, members[0], complete[0], check)
                 else:
@@ -387,5 +412,7 @@ def preview(image, asset, selection):
     wav, details = formats.pcm(pcm,dict(format='pcm-s16le',channels=2,rate=compact_midi_render.RATE,length=len(pcm)))
     details.update(stats, format='Nintendo compact MIDI', sample=index,
                    note='Single-pass sample-backed preview. Envelopes and bends during held notes can differ.')
+    if asset.get('confidence') == 'inferred':
+        details['note'] += ' The instrument bank is inferred from note coverage; runtime selection is unverified.'
     return dict(media='audio',mime='audio/wav',details=details,settings=settings,
                 data_url='data:audio/wav;base64,'+base64.b64encode(wav).decode('ascii'))
