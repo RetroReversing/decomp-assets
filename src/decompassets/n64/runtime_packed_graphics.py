@@ -152,6 +152,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     erz_batches = runtime_zip_models._batches(snapshots, check)
     erz_total = 0
     edl_observed = runtime_edl_models.observations(snapshots, check) if any(c[2] == 'edl' for c in candidates) else []
+    edl_tasks = runtime_edl_models.task_observations(snapshots, check) if any(c[2] == 'edl' for c in candidates) else []
     model_observations = runtime_deflate_models.observations(snapshots, check)
     ring_observations = runtime_burp_models.observations(snapshots, check) if any(c[2] == 'ring12' for c in candidates) else []
     observations = []
@@ -221,8 +222,9 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                                   triangles=sum(m['triangles'] for m in local_meshes),
                                   preview_settings=dict(source='rom', format='auto', offset=start),
                                   reason='Captured vertex loads match a checksum-verified resource; adjacent triangle commands resolve against those vertices.'))
-        if codec == 'edl' and edl_observed:
+        if codec == 'edl' and (edl_observed or edl_tasks):
             local = runtime_edl_models.meshes(data, edl_observed, check)
+            local += runtime_edl_models.task_meshes(data, edl_tasks, check)[:max(0, 128-len(local))]
             if local:
                 found.append(dict(offset=start, size=used, kind='3d model', media='model',
                                   layout=runtime_edl_models.LAYOUT, label='Runtime-backed EDL models',

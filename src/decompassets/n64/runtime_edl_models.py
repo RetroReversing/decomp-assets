@@ -13,6 +13,78 @@ def observations(snapshots, check):
     return [item for ram in snapshots for item in runtime_zlib_models._observed(ram, check)][:128]
 
 
+def task_observations(snapshots, check):
+    """Retain task-reached triangles separately for each captured RAM state."""
+    from . import runtime_rnc_chunk_models
+    result = []
+    for ram in snapshots:
+        groups = runtime_rnc_chunk_models.observations([ram], check)
+        points = {vertex[:6] for group in groups for face in group for vertex in face}
+        result.append((ram, groups, points))
+    return result
+
+
+def task_meshes(data, observed, check):
+    """Match generated vertices to unique positions in the loaded resource."""
+    if len(data) < 128:
+        return []
+    found, seen = [], set()
+    for ram, groups, points in observed:
+        # Most compressed resources are unrelated to these tasks. Search each
+        # unique point once before walking the (often much larger) face lists.
+        positions = {}
+        for point in points:
+            at = data.find(point)
+            if at >= 0 and data.find(point, at+1) < 0:
+                positions[point] = at
+        if len(positions) < 4:
+            continue
+        for number, group in enumerate(groups):
+            if not number % 16:
+                check()
+            source, faces, indices = [], [], {}
+            for face in group:
+                offsets = []
+                for vertex in face:
+                    point = vertex[:6]
+                    offsets.append(positions.get(point, -1))
+                if any(at < 0 for at in offsets):
+                    continue
+                triangle = []
+                for at in offsets:
+                    if at not in indices:
+                        indices[at] = len(source)
+                        source.append(at)
+                    triangle.append(indices[at])
+                if len(set(triangle)) == 3:
+                    faces.append(triangle)
+                if len(faces) >= 8192:
+                    break
+            if len(source) < 4 or len(faces) < 3:
+                continue
+            points = [struct.unpack_from('>3h', data, at) for at in source]
+            if not runtime_zip_models._nonplanar(points):
+                continue
+            anchor = max(0, min(source[0], len(data)-128))
+            chunk = data[anchor:anchor+128]
+            loc = ram.find(chunk) if len(set(chunk)) >= 16 else -1
+            if loc < 0 or ram.find(chunk, loc+1) >= 0:
+                continue
+            base = loc-anchor
+            if any(base+at < 0 or base+at+6 > len(ram) or ram[base+at:base+at+6] != data[at:at+6]
+                   for at in source):
+                continue
+            key = tuple(source), tuple(tuple(face) for face in faces)
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(dict(name=f'Mesh {len(found)+1}', source=source, faces=faces,
+                              vertices=len(source), triangles=len(faces)))
+            if len(found) >= _MAX_MESHES:
+                return found
+    return found
+
+
 def meshes(data, observed, check):
     found = []
     for number, (ram, commands, loads, _, _) in enumerate(observed):
