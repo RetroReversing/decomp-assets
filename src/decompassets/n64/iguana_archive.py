@@ -33,7 +33,7 @@ def _directory(image, start, *, aligned, chunked=False, frontend=False):
         field = _NAME.match(image, cursor+4, min(len(image), cursor+125))
         if not field or not size or (aligned and size%4):
             return None
-        name = field[0][:-1].lower()
+        name = field[0][:-1].lower().replace(b'\\', b'/')
         next_entry = (field.end()+3)&~3 if aligned else field.end()
         if any(image[field.end():next_entry]):
             return None

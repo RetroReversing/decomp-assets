@@ -35,6 +35,9 @@ def _directory(image, start, anchor):
         return None
     if len(entries) < 4:
         return None
+    if (entries[0][0] == b'bin/frontend.bin' and image[cursor:cursor+4] != b'RNC\x01'
+            and image[(cursor+3)&~3:((cursor+3)&~3)+4] == b'RNC\x01'):
+        return None  # The checksum-checked frontend reader handles padded payloads.
     spans = {}
     for name, size in entries:
         if name in spans or cursor + size > len(image):
@@ -47,6 +50,7 @@ def _directory(image, start, anchor):
 
 
 def directories(image, *, check=lambda: None):
+    seen = set()
     for hit in _ANCHOR.finditer(image):
         check()
         candidates = []
@@ -61,7 +65,19 @@ def directories(image, *, check=lambda: None):
             # prefix; independent equal-length candidates remain ambiguous.
             candidates.sort(key=lambda row: row[1], reverse=True)
             if len(candidates) == 1 or candidates[0][1] > candidates[1][1]:
-                yield candidates[0][2]
+                directory = candidates[0][2]
+                seen.update(directory[prefix + b'music.ctl'] for prefix in _PREFIXES
+                            if prefix + b'music.ctl' in directory)
+                yield directory
+    # Frontend archives may pad their directory before the first member. The
+    # archive reader checks both program output checksums before exposing it.
+    from . import iguana_archive
+
+    for directory in iguana_archive.directories(image, check=check):
+        control = directory.get(b'audio/music.ctl')
+        if control and b'audio/music.tbl' in directory and control not in seen:
+            seen.add(control)
+            yield directory
 
 
 def regions(image, *, check=lambda: None, progress=lambda _: None):
