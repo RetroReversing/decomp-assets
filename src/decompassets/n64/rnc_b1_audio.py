@@ -26,6 +26,42 @@ def _read(image, offset):
     return data, size, rows
 
 
+
+def _adjacent_base(image, offset, rows, check):
+    """A complete wave area can sit between two checked compressed control graphs."""
+    length = max(row['relative_offset'] + row['size'] for row in rows)
+    base = (offset - length) & ~3
+    if base < 0 or base + length > offset or offset - base - length > 3:
+        return None
+    if any(image[base+length:offset]):
+        return None
+    cursor = base
+    while (prior := image.rfind(b'RNC\x01', max(0, base-rnc.MAX_OUTPUT-21), cursor)) >= 0:
+        check()
+        cursor = prior
+        if prior+18 > base:
+            continue
+        end = prior+18+int.from_bytes(image[prior+8:prior+12], 'big')
+        if end > base or base-end > 3 or any(image[end:base]):
+            continue
+        try:
+            _read(image, prior)
+        except (rnc.RncError, audio.BankError):
+            continue
+        info = dict(offset=offset, size=0, samples=rows)
+        if not audio._fits(image, info, base, [audio.MAX_HEADER_CHECKS], check):
+            return None
+        for row in rows:
+            start = base+row['relative_offset']
+            for at in range(start, start+row['encoded_size'], 9):
+                if not at % 65536:
+                    check()
+                if image[at] >> 4 > 12:
+                    return None
+        return base
+    return None
+
+
 def regions(image, *, check=lambda: None, **kwargs):
     found = []
     for hit in re.finditer(b'RNC\x01', image):
@@ -35,7 +71,9 @@ def regions(image, *, check=lambda: None, **kwargs):
             _, size, rows = _read(image, offset)
         except (rnc.RncError, audio.BankError):
             continue
-        base = rnc_adpcm.wave_base(image, rows, check)
+        base = _adjacent_base(image, offset, rows, check)
+        if base is None:
+            base = rnc_adpcm.wave_base(image, rows, check)
         if base is None:
             continue
         samples = [dict(row, offset=base+row['relative_offset'], rate=22050,
@@ -54,7 +92,9 @@ def preview(image, asset, selection):
     except (KeyError, rnc.RncError, audio.BankError):
         raise formats.AssetError('The compressed sound bank changed. Rescan ROM Explorer.') from None
     base = asset.get('wave_offset')
-    if len(rows) != asset.get('sample_count') or not isinstance(base, int) or rnc_adpcm.wave_base(image, rows) != base:
+    if (len(rows) != asset.get('sample_count') or not isinstance(base, int)
+            or (_adjacent_base(image, asset['offset'], rows, lambda: None) != base
+                and rnc_adpcm.wave_base(image, rows) != base)):
         raise formats.AssetError('The sound samples changed. Rescan ROM Explorer.')
     rate = formats.integer(selection.get('rate', 22050), 'Sample rate', 1000, 192000)
     listed = [dict(row, offset=base+row['relative_offset'], rate=rate) for row in rows]

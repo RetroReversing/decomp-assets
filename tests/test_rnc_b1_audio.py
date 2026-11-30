@@ -43,3 +43,31 @@ def test_rejects_bad_expanded_checksum_and_ambiguous_tables(monkeypatch):
     image = fixture(monkeypatch)
     image.extend(image[1024:1024+8*48])
     assert not rnc_b1_audio.regions(image)
+
+
+def test_adjacent_four_byte_wave_area_checks_both_controls_and_frames(monkeypatch):
+    rows = [dict(relative_offset=i*48, size=45, encoded_size=45, samples=80, book_offset=2,
+                 predictors=4, codec='N64 VADPCM', rate=22050) for i in range(8)]
+    monkeypatch.setattr(rnc_b1_audio.audio, 'bank', lambda data, offset: {'samples': rows})
+    block = literal_block(b'B1' + bytes(134))
+    first = 4
+    base = (first+len(block)+3) & ~3
+    image = bytearray(b'\xff' * first) + block + bytes(base-first-len(block))
+    for i in range(8):
+        image += b''.join(bytes([0x10+i%4])+bytes([i+1]*8) for _ in range(5))
+        if i < 7:
+            image += bytes(3)
+    end = len(image)
+    image += bytes((-end) % 4)
+    offset = len(image)
+    image += block
+    assert base % 4 == 0
+    assert rnc_b1_audio._adjacent_base(image, offset, rows, lambda: None) == base
+    image[base+48+9] = 0x1f
+    assert rnc_b1_audio._adjacent_base(image, offset, rows, lambda: None) is None
+    image[base+48+9] = 0x11
+    image[end] = 1
+    assert rnc_b1_audio._adjacent_base(image, offset, rows, lambda: None) is None
+    image[end] = 0
+    image[first+12] ^= 1
+    assert rnc_b1_audio._adjacent_base(image, offset, rows, lambda: None) is None
