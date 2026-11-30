@@ -1005,6 +1005,8 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_repeated_models.LAYOUT:return runtime_repeated_models.preview(data,asset,selection)
     from . import runtime_lz30_textures
     if asset.get('layout') == runtime_lz30_textures.LAYOUT:return runtime_lz30_textures.preview(data,asset,selection)
+    from . import runtime_rnc_tiled
+    if asset.get('layout') == runtime_rnc_tiled.LAYOUT:return runtime_rnc_tiled.preview(data,asset,selection)
     from . import runtime_lz30_models
     if asset.get('layout') == runtime_lz30_models.LAYOUT:return runtime_lz30_models.preview(data,asset,selection)
     if asset.get('layout') in (table_lz_graphics.TEXTURES,ring12_graphics.TEXTURES,runtime_packed_graphics.MIO_TEXTURES,runtime_packed_graphics.ERZ_TEXTURES,runtime_packed_graphics.RNC_TEXTURES,runtime_packed_graphics.DEFLATE_TEXTURES,runtime_packed_graphics.EDL_TEXTURES,runtime_yay_graphics.LAYOUT,block16_graphics.TEXTURES):return table_lz_graphics.preview(data,asset,selection)
