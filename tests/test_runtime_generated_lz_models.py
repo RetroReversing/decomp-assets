@@ -64,3 +64,14 @@ def test_reject_unbacked_positions_and_invalid_captured_faces():
     asset['meshes'][0]['faces'][0][0] = 999
     with pytest.raises(AssetError):
         models.preview(image, asset, {})
+
+
+def test_cached_segment_pointer_resolves_through_task_segment():
+    _, ram, task = scene()
+    ram, task = bytearray(ram), bytearray(task)
+    struct.pack_into('>6I', ram, 0x80, 0xdb060004, 0x80000300, 0xde000000, 0x200, 0xdf000000, 0)
+    struct.pack_into('>I', ram, 0x204, 0x81000000)
+    struct.pack_into('>I', task, 48, 0x80)
+    groups = models._batches(bytes(ram), bytes(task), lambda: None)
+    assert sum(map(len, groups)) == 4
+    assert groups[0][0][0] == ram[0x300:0x310]

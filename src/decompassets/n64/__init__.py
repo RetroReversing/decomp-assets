@@ -958,6 +958,8 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_packed_graphics.MODEL:return runtime_packed_graphics.preview_model(data,asset,selection)
     from . import runtime_rnc_chunk_models
     if asset.get('layout') == runtime_rnc_chunk_models.LAYOUT:return runtime_rnc_chunk_models.preview(data,asset,selection)
+    from . import runtime_refpack_models
+    if asset.get('layout') == runtime_refpack_models.LAYOUT:return runtime_refpack_models.preview(data,asset,selection)
     from . import runtime_erz_models
     if asset.get('layout') == runtime_erz_models.LAYOUT:return runtime_erz_models.preview(data,asset,selection)
     from . import runtime_edl_models

@@ -66,6 +66,10 @@ def _batches(ram, task, check):
         space = pointer >> 24
         if space in (0x80, 0xa0):
             return pointer & 0x1fffffff
+        # Some tasks retain the cached/uncached address bit on segmented
+        # pointers. The RSP still takes the low four bits as the segment.
+        if space & 0xf0 in (0x80, 0xa0):
+            space &= 15
         return segments.get(space, -0x1000000) + (pointer & 0xffffff)
 
     def flush():
