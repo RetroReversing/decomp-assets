@@ -334,6 +334,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         runtime_rnc_f3dlx_view,
         runtime_rnc_scl_textures,
         runtime_rnc_task_ci4,
+        runtime_scene_textures,
         runtime_sprite_streams,
         runtime_variable_rnc_textures,
         runtime_yay_graphics,
@@ -344,9 +345,11 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     view_rnc = runtime_rnc_f3dlx_view.regions(image, snapshots, check=check, progress=progress)
     merged_rnc = _merge_f3dlx_models(local_rnc, view_rnc)
     packed_frames = runtime_f3dlx_packed_frames.regions(image, snapshots, check=check, progress=progress)
+    scene_models = runtime_chunked_scene_models.regions(image, snapshots, check=check, progress=progress,
+                                                        captures=packed_frames)
+    scene_textures = runtime_scene_textures.regions(image, scene_models, check=check, progress=progress)
     return (found + runtime_chunked_models.regions(image, snapshots, check=check, progress=progress)
-            + runtime_chunked_scene_models.regions(image, snapshots, check=check, progress=progress,
-                                                   captures=packed_frames)
+            + scene_models + scene_textures
             + runtime_direct_models.regions(image, snapshots, check=check)
             + runtime_float_models.regions(image, snapshots, check=check)
             + packed_frames
