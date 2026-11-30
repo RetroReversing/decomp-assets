@@ -48,7 +48,7 @@ def _trace(ram, start, check):
             if index >= 16 or word & 3:
                 return None
             segments[index] = value & 0x1fffffff
-        elif opcode in (0xde, 0xfd):
+        elif opcode in (0x01, 0xde, 0xfd):
             if 0x80000000 <= value < 0xc0000000:
                 address = value & 0x1fffffff
             else:
@@ -61,7 +61,7 @@ def _trace(ram, start, check):
                 address = segments[segment]+(value & 0xffffff)
             if address >= len(ram):
                 return None
-            if opcode == 0xfd:
+            if opcode in (0x01, 0xfd):
                 value = 0x80000000 | address
             else:
                 commands.extend(_COMMAND.pack(word, value))
