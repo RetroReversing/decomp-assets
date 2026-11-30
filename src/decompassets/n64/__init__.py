@@ -308,7 +308,9 @@ def regions(image, *, context=None, **kwargs):
     known.extend(sprite_constructor.regions(image, context=context, **kwargs))
     known.extend(lzo_models.regions(image, **kwargs))
     from . import lzo_resource_audio, lzo_resource_textures
-    known.extend(lzo_resource_audio.regions(image, **kwargs))
+    lzo_banks = lzo_resource_audio.regions(image, **kwargs)
+    known.extend(lzo_banks)
+    known.extend(lzo_resource_audio.songs(image, lzo_banks, check=kwargs.get('check', lambda: None)))
     known.extend(lzo_resource_textures.regions(image, **kwargs))
     known.extend(fla2_models.regions(image, **kwargs))
     known.extend(ptr_audio_v1.regions(image, **kwargs))

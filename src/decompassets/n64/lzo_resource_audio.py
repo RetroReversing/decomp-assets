@@ -83,3 +83,43 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
                 control_digest=hashlib.sha256(control).hexdigest(),
                 preview_settings=dict(format='auto', source='rom', offset=start)))
     return result
+
+
+def songs(image, banks, *, check=lambda: None):
+    """Resolve compressed songs only against their same-named validated bank."""
+    from . import libmus_song
+
+    by_offset = {bank['offset']: bank for bank in banks}
+    result = []
+    for directory in directories(image, check=check):
+        for name, (start, packed, size, kind) in directory.items():
+            if not name.endswith(b'.bin') or kind != 4 or size > libmus_song._MAX_BYTES:
+                continue
+            pair = directory.get(name[:-4]+b'.ptr')
+            bank = by_offset.get(pair[0]) if pair else None
+            if bank is None:
+                continue
+            check()
+            try:
+                raw, used = lzo1x.unpack(image[start:start+packed], limit=size)
+            except ValueError:
+                continue
+            if used != packed or len(raw) != size:
+                continue
+            score = libmus_song.binary_song(raw, {sample['instrument'] for sample in bank['samples']})
+            if score is None or score['extent'] != size:
+                continue
+            result.append(dict(offset=start, size=packed, kind='music sequence', media='audio',
+                audio_kind='indexed sample directory', control=bank['offset'],
+                compressed_control=bank['compressed_control'], control_codec='lzo1x',
+                control_digest=bank['control_digest'], table_offset=bank['table_offset'],
+                sequence_codec='lzo1x', sequence_size=size,
+                sequence_digest=hashlib.sha256(raw).hexdigest(), layout='libmus-binary-song',
+                confidence='validated', label='Named libmus song', channels=score['channels'],
+                notes=len(score['notes']), loops=score['loops'],
+                samples=[dict(offset=start, size=packed, codec='Nintendo libmus', label='Song',
+                              preview_available=True)],
+                reason='The named archive song resolves to its matching validated wave bank. '
+                       'Playback rate is inferred.',
+                preview_settings=dict(format='auto', source='rom', offset=start)))
+    return result

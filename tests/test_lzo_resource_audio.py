@@ -4,9 +4,9 @@ import struct
 import pytest
 
 from decompassets.formats import AssetError
-from decompassets.n64 import lzo_resource_audio, lzo_resource_textures, ptr_audio
+from decompassets.n64 import libmus_song, lzari, lzo_resource_audio, lzo_resource_textures, ptr_audio
 
-from .test_ptr_audio import fixture, wav
+from .test_ptr_audio import _PACKED_SONG, fixture, wav
 
 
 def _literal(data):
@@ -64,6 +64,20 @@ def test_directory_requires_unique_names_and_matching_wave_files():
     damaged = bytearray(image)
     damaged[table+40:table+64] = b'other.wbk'.ljust(24, b'\0')
     assert not lzo_resource_audio.regions(damaged)
+
+
+def test_named_compressed_song_uses_only_its_matching_bank_and_checks_changes():
+    song, _ = lzari.unpack(_PACKED_SONG)
+    image, entries = archive([(b'test.bin', song, _literal(song), 4)])
+    banks = lzo_resource_audio.regions(image)
+    asset, = lzo_resource_audio.songs(image, banks)
+    assert any(wav(libmus_song.preview(image, asset, {'sample': 0}))[2])
+    damaged = bytearray(image)
+    damaged[entries[-1][2]+12] ^= 1
+    with pytest.raises(AssetError):
+        libmus_song.preview(damaged, asset, {'sample': 0})
+    image, _ = archive([(b'other.bin', song, _literal(song), 4)])
+    assert not lzo_resource_audio.songs(image, lzo_resource_audio.regions(image))
 
 
 @pytest.mark.parametrize('flag,pixels,palette,format_name', [

@@ -1,12 +1,13 @@
 """Read and preview a bounded first pass of older libmus song tracks."""
 
 import base64
+import hashlib
 import math
 import re
 import struct
 from dataclasses import dataclass, replace
 
-from .. import formats, rnc
+from .. import formats, lzo1x, rnc
 from . import audio, be_iwad_images, compact_midi_render, lzari, ptr_audio, ptr_audio_v1, raw_deflate_lists
 from .compact_midi import Event
 
@@ -677,7 +678,7 @@ def _play(image, asset, selection):
             bank = {**ptr_audio.bank(books, 0), 'offset':start, 'size':size}
         else:
             bank = ptr_audio.bank(image, asset['control'])
-    except (audio.BankError, lzari.LzariError, rnc.RncError) as exc:
+    except (audio.BankError, lzari.LzariError, rnc.RncError, ValueError) as exc:
         raise formats.AssetError('The libmus wave bank changed. Rescan ROM Explorer.') from exc
     if (image[base:base+len(ptr_audio.WAVES)] != ptr_audio.WAVES
             or not ptr_audio.fits(image, bank, base, [ptr_audio.MAX_FRAME_CHECKS], lambda: None)):
@@ -698,7 +699,12 @@ def _play(image, asset, selection):
             score = song(raw,waves)
         else:
             try:
-                if asset.get('sequence_codec') == 'raw-deflate-directory':
+                if asset.get('sequence_codec') == 'lzo1x':
+                    raw, extent = lzo1x.unpack(raw, limit=_MAX_BYTES)
+                    if (extent != size or len(raw) != asset['sequence_size']
+                            or hashlib.sha256(raw).hexdigest() != asset['sequence_digest']):
+                        raise ValueError('changed packed sequence')
+                elif asset.get('sequence_codec') == 'raw-deflate-directory':
                     entries = raw_deflate_lists.members(image, start, size, b'\xaa\xa5')
                     raw = entries[index] if index < len(entries) else b''
                 elif asset.get('sequence_codec') == 'rnc':
@@ -713,7 +719,7 @@ def _play(image, asset, selection):
                         score = scores[index]
                 else:
                     score = binary_song(raw,set(waves))
-            except (lzari.LzariError, rnc.RncError):
+            except (lzari.LzariError, rnc.RncError, ValueError):
                 pass
     if score is None:
         raise formats.AssetError('The libmus channel data changed. Rescan ROM Explorer.')
