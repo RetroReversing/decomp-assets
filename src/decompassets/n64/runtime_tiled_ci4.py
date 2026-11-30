@@ -108,12 +108,12 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                     for i in range((len(raw)-32)//tile)]
         end = block['end']
         result.append(dict(offset=start, size=end-start, kind='image', media='image', layout=LAYOUT,
-            label='Captured tiled CI4 image', confidence='validated', width=width, height=height,
+            label='Captured tiled indexed image', confidence='inferred', width=width, height=height,
             format='ci4', frames=1, palettes=1, textures=textures, texture_count=len(textures),
             step=step, decoded_size=len(raw), source_digest=hashlib.sha256(image[start:end]).hexdigest(),
             decoded_digest=hashlib.sha256(raw).hexdigest(), palette=palette.hex(),
-            reason='Complete decoded pixels and per-tile dimensions match captured runtime descriptors; '
-                   'the preview uses the captured shared palette.',
+            reason='Complete decoded pixels and per-tile dimensions match captured runtime descriptors. '
+                   'CI4 and the RGBA5551 palette interpretation are inferred; the preview uses the captured palette.',
             preview_settings=dict(source='rom', format='auto', offset=start)))
     return result
 
