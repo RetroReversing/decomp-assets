@@ -88,7 +88,7 @@ def _trace(ram, start, check):
     return None
 
 
-def _trace_f3dex1(ram, start, check):
+def _trace_f3dex1(ram, start, check, *, resolve_vertices=False):
     """Flatten F3DEX/F3DLX 1.x calls and resolve texture segment addresses."""
     segments = [None] * 16
     stack = []
@@ -107,7 +107,7 @@ def _trace_f3dex1(ram, start, check):
             if offset % 4 or offset // 4 >= 16:
                 return None
             segments[offset // 4] = value & 0x1fffffff
-        elif opcode in (0x06, 0xfd):
+        elif opcode in ((0x04, 0x06, 0xfd) if resolve_vertices else (0x06, 0xfd)):
             if opcode == 0x06 and (word & 0xffff or (word >> 16) & 0xff not in (0, 1)):
                 return None
             if 0x80000000 <= value < 0xc0000000:

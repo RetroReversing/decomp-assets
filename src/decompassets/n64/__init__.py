@@ -11,6 +11,7 @@
 - runtime_lz30_models.py: captured local meshes with packed vertices in back-reference resources.
 - runtime_generated_lz_models.py: captured generated meshes backed by compressed position tables.
 - runtime_ring12_models.py: task-reached local meshes backed by ring-LZ resources.
+- runtime_rnc_f3dlx_models.py: F3DLX local meshes backed by checked RNC resources.
 - runtime_lzo_block_ci4.py: captured CI4 textures in LZO resources after nibble and palette conversion.
 - runtime_sprite_streams.py: captured indexed sprites in bounded backwards-copy banks.
 - runtime_full_tiled.py: complete non-indexed images identified by captured tiled loads.
@@ -960,6 +961,8 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_packed_graphics.MODEL:return runtime_packed_graphics.preview_model(data,asset,selection)
     from . import runtime_rnc_chunk_models
     if asset.get('layout') == runtime_rnc_chunk_models.LAYOUT:return runtime_rnc_chunk_models.preview(data,asset,selection)
+    from . import runtime_rnc_f3dlx_models
+    if asset.get('layout') == runtime_rnc_f3dlx_models.LAYOUT:return runtime_rnc_f3dlx_models.preview(data,asset,selection)
     from . import runtime_refpack_models
     if asset.get('layout') == runtime_refpack_models.LAYOUT:return runtime_refpack_models.preview(data,asset,selection)
     from . import runtime_erz_models
