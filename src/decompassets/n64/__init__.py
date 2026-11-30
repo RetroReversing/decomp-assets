@@ -497,9 +497,11 @@ def regions(image, *, context=None, **kwargs):
     from . import paged_gray_animation, rnc_flc
     known.extend(rnc_flc.regions(image,**kwargs))
     known.extend(paged_gray_animation.regions(image,**kwargs))
-    known.extend(iguana_models)
     known.extend(iguana_audio.regions(image,**kwargs))
-    known.extend(iguana_skin_models.regions(image,**kwargs))
+    named_skin = iguana_skin_models.regions(image,**kwargs)
+    named_keys = {(row['layout'], row['container_offset']) for row in named_skin}
+    known.extend(row for row in iguana_models if (row.get('layout'), row.get('container_offset')) not in named_keys)
+    known.extend(named_skin)
     from . import stream_ima
     known.extend(stream_ima.regions(image,**kwargs))
     known.extend(sized_archive_audio.regions(image,**kwargs))

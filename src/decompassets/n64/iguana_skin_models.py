@@ -66,7 +66,7 @@ def _skeleton(data):
     return positions, blends
 
 
-def _geometry(data):
+def _geometry(data, *, check=lambda: None):
     if data[:8] != b'!IgUaNa!' or not (rows := _directory(data)):
         return []
     head, byte, mesh, submesh, vertex = rows
@@ -88,6 +88,7 @@ def _geometry(data):
     output = []
     expected_vertex = expected_submesh = 0
     for index in range(nmesh):
+        check()
         name, _, base, first, count, nsubs = _MESH.unpack_from(data, mesh[6] + index*_MESH.size)
         if (not 3 <= count <= nvert or base != expected_vertex or first != expected_submesh
                 or base + count > nvert or not 0 < nsubs <= nsub or first + nsubs > nsub):
@@ -96,6 +97,7 @@ def _geometry(data):
         faces = []
         bones = [None]*count
         for i in range(first, first + nsubs):
+            check()
             cache = [None]*64
             current_bone = None
             cursor, end = offsets[i], offsets[i+1] if i+1 < nsub else ncmd
@@ -146,6 +148,24 @@ def _geometry(data):
     return output if expected_vertex == nvert and expected_submesh == nsub else []
 
 
+def asset(image, data, offset, extent, *, filename=None, check=lambda: None):
+    """A complete typed geometry resource, with or without an archive name."""
+    meshes = _geometry(data, check=check)
+    if not meshes:
+        return None
+    chunks = int.from_bytes(image[offset+12:offset+14], 'big')
+    first = offset + 18 + 2*chunks
+    page_size = int.from_bytes(image[offset+18:offset+20], 'big')
+    label = f'Iguana geometry · {filename}' if filename else 'Iguana geometry'
+    return dict(offset=first, size=page_size, container_offset=offset, container_size=extent,
+                kind='3d model', media='model', layout=_LAYOUT, confidence='validated',
+                label=label, rest_pose=_skeleton(data) is not None,
+                meshes=[dict(name=n, vertices=len(v), triangles=len(f)) for n, v, f in meshes],
+                vertices=sum(len(v) for _, v, _ in meshes), triangles=sum(len(f) for _, _, f in meshes),
+                reason='Typed geometry arrays, vertex-cache commands and triangle counts agree.',
+                preview_settings=dict(format='auto', source='rom', offset=first))
+
+
 def regions(image, *, check=lambda: None, progress=lambda _: None):
     assets, expanded = [], 0
     for directory in sized_archive_audio.directories(image, check=check):
@@ -161,19 +181,11 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
                 data, extent = iguana_textures.unpack(image, offset, check=check)
             except rnc.RncError:
                 continue
-            if not 0 <= end - offset - extent <= 3 or any(image[offset + extent:end]) or not (meshes := _geometry(data)):
+            if not 0 <= end - offset - extent <= 3 or any(image[offset + extent:end]):
                 continue
-            chunks = int.from_bytes(image[offset+12:offset+14], 'big')
-            first = offset + 18 + 2*chunks
-            page_size = int.from_bytes(image[offset+18:offset+20], 'big')
             filename = name.rsplit(b'/', 1)[-1].decode('ascii', 'replace')
-            assets.append(dict(offset=first, size=page_size, container_offset=offset, container_size=extent,
-                               kind='3d model', media='model', layout=_LAYOUT, confidence='validated',
-                               label=f'Iguana geometry · {filename}', rest_pose=_skeleton(data) is not None,
-                               meshes=[dict(name=n, vertices=len(v), triangles=len(f)) for n, v, f in meshes],
-                               vertices=sum(len(v) for _, v, _ in meshes), triangles=sum(len(f) for _, _, f in meshes),
-                               reason='The named archive member, typed geometry arrays, vertex-cache commands and triangle counts agree.',
-                               preview_settings=dict(format='auto', source='rom', offset=first)))
+            if model := asset(image, data, offset, extent, filename=filename, check=check):
+                assets.append(model)
     return assets
 
 

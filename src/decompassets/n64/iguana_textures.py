@@ -132,7 +132,7 @@ def _indexed_records(data, start, count, base):
 
 
 def regions(image, *, models=None, check=lambda:None, progress=lambda _:None):
-    from . import iguana_models
+    from . import iguana_models, iguana_skin_models
 
     assets = []
     expanded = 0
@@ -151,8 +151,11 @@ def regions(image, *, models=None, check=lambda:None, progress=lambda _:None):
             data, extent, page_size = unpack(image, offset, check=check, with_page_size=True)
         except rnc.RncError:
             continue
-        if models is not None and (model := iguana_models.asset(image,data,offset,extent,chunk_bytes=page_size,check=check)):
-            models.append(model)
+        if models is not None:
+            if model := iguana_models.asset(image,data,offset,extent,chunk_bytes=page_size,check=check):
+                models.append(model)
+            if model := iguana_skin_models.asset(image, data, offset, extent, check=check):
+                models.append(model)
         items = layout(data)
         if items:
             first = items[0]['preview_settings']
