@@ -258,14 +258,19 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
     for directory in iguana_archive.directories(image,check=check):
         dean = _dean_program(image, directory, check)
         frontend = b'bin/frontend.bin' in directory
-        control = directory.get(b'sound/music.ctj' if frontend else b'data/sound/music.ctl')
-        waves = directory.get(b'sound/music.tbj' if frontend else b'data/sound/music.tbl')
+        alternate = frontend and b'audio/music.ctl' in directory and b'audio/music.tbl' in directory
+        control = directory.get(b'audio/music.ctl' if alternate else
+                                b'sound/music.ctj' if frontend else b'data/sound/music.ctl')
+        waves = directory.get(b'audio/music.tbl' if alternate else
+                              b'sound/music.tbj' if frontend else b'data/sound/music.tbl')
         if control and waves:
             banks = _banks(image,control,waves,check=check,dean=dean)
             if not banks and (chunked := _chunked_bank(image, control, waves, check)):
                 banks = [chunked]
-            assets.extend(banks)
-            prefix = b'sound/' if frontend else b'data/sound/'
+            # The sequential sized-archive reader publishes these sample banks.
+            if not alternate:
+                assets.extend(banks)
+            prefix = b'audio/' if alternate else b'sound/' if frontend else b'data/sound/'
             members = [span for name, span in directory.items() if name.startswith(prefix) and name.endswith(b'.fsd')]
             complete = [bank for bank in banks if not bank.get('partial_control')]
             if frontend and len(members) == 1:
@@ -301,7 +306,8 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
         if (effects := directory.get(b'data/sound/sfx.ctl')) and (waves := directory.get(b'data/sound/sfx.tbl')):
             if chunked := _chunked_bank(image, effects, waves, check):
                 assets.append(chunked)
-        if commentary := directory.get(b'data/sound/pbpsfx.bin'):
+        commentary = directory.get(b'data/sound/pbpsfx.bin') or directory.get(b'audio/pbpsfx.rax')
+        if commentary:
             book = dean_codec.table_offset(image)
             linked_program = book is None
             program_span = directory.get(b'code.bin')

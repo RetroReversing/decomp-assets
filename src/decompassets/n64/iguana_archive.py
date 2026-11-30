@@ -52,7 +52,13 @@ def _directory(image, start, *, aligned, chunked=False, frontend=False):
         if image[payload:payload+4] != b'RNC\x01':
             return None
         packed, = struct.unpack_from('>I', image, payload+8)
-        if members[0] != (b'bin/frontend.bin' if frontend else b'code.bin',(packed+21)&~3):
+        valid_sizes = {(packed+21)&~3}
+        if frontend:
+            valid_sizes.add((packed+19)&~1)
+        if (members[0][0] != (b'bin/frontend.bin' if frontend else b'code.bin')
+                or members[0][1] not in valid_sizes
+                or (members[0][1] != ((packed+21)&~3)
+                    and any(image[payload+18+packed:payload+members[0][1]]))):
             return None
         if frontend and (len(members) < 2 or members[1][0] != b'bin/ingame.bin'):
             return None
@@ -67,13 +73,17 @@ def _directory(image, start, *, aligned, chunked=False, frontend=False):
         payload+=size
     result = {name:span for name,span in files.items() if name not in ambiguous}
     if frontend:
-        required = (b'bin/frontend.bin', b'bin/ingame.bin', b'sound/music.ctj', b'sound/music.tbj')
+        required = (b'bin/frontend.bin', b'bin/ingame.bin')
         if any(name not in result for name in required):
+            return None
+        if not any(all(name in result for name in pair) for pair in (
+                (b'sound/music.ctj', b'sound/music.tbj'),
+                (b'audio/music.ctl', b'audio/music.tbl'))):
             return None
         # A second independently checked program distinguishes this directory
         # from incidental filenames; some copies have a stale packed checksum.
         try:
-            for name in required[:2]:
+            for name in required:
                 lo, hi = result[name]
                 unpack_program(bytes(image[lo:hi]))
         except rnc.RncError:
