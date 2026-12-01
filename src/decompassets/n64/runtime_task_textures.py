@@ -170,3 +170,77 @@ def observations(snapshots, *, check=lambda: None):
                     palette = bytes(ram[p:p+n])
                 result.append((bytes(ram[address:address+size]), palette, item))
     return result
+
+
+def _f3dex1_trace_faces(ram, trace, check):
+    cache, faces, groups = {}, [], []
+
+    def flush():
+        nonlocal faces
+        if faces:
+            groups.append(faces)
+            faces = []
+
+    def triangle(indices):
+        if (len(set(indices)) == 3 and all(not index & 1 and index // 2 in cache for index in indices)
+                and len(faces) < 8192):
+            faces.append(tuple(cache[index // 2] for index in indices))
+
+    for step, (word, pointer) in enumerate(_COMMAND.iter_unpack(trace)):
+        if not step % 256:
+            check()
+        op = word >> 24
+        if op in (0x01, 0xbd):
+            flush()
+            cache = {}
+            if len(groups) >= 256:
+                return groups[:256]
+        elif op == 0x04:
+            count = (word >> 10) & 63
+            first = ((word >> 16) & 255) // 2
+            address = pointer & 0x1fffffff
+            if (not count or (word & 0x3ff) != count*16-1 or (word >> 16) & 1
+                    or first + count > 32 or pointer >> 24 != 0x80 or address + 16*count > len(ram)):
+                cache = {}
+                continue
+            for i in range(count):
+                cache[first+i] = bytes(ram[address+16*i:address+16*(i+1)])
+        elif op in (0xb1, 0xbf):
+            if op == 0xb1:
+                triangle(tuple((word >> shift) & 255 for shift in (16, 8, 0)))
+            triangle(tuple((pointer >> shift) & 255 for shift in (16, 8, 0)))
+        elif op == 0xb5:
+            indices = tuple((pointer >> shift) & 255 for shift in (24, 16, 8, 0))
+            triangle((indices[0], indices[1], indices[2]))
+            triangle((indices[0], indices[2], indices[3]))
+    flush()
+    return groups[:256]
+
+
+def f3dex1_task_roots(ram, check=lambda: None):
+    """Find distinct, positively identified F3DEX1 graphics task roots."""
+    roots, seen = [], set()
+    at = 0
+    while (at := ram.find(b'\0\0\0\1', at)) >= 0:
+        check()
+        info = _task_info(ram, at)
+        at += 4
+        if info is None or info[1] != 1 or info[0] in seen:
+            continue
+        seen.add(info[0])
+        roots.append(info[0])
+        if len(roots) >= 32:
+            break
+    return roots
+
+
+def f3dex1_triangles(ram, check=lambda: None, *, roots=None):
+    """Return task-reached F3DEX1 triangle batches with their complete vertex records."""
+    groups = []
+    for root in f3dex1_task_roots(ram, check) if roots is None else roots:
+        trace = _trace_f3dex1(ram, root, check, resolve_vertices=True)
+        if trace:
+            groups.extend(_f3dex1_trace_faces(ram, trace, check))
+        if len(groups) >= 256:
+            break
+    return groups[:256]

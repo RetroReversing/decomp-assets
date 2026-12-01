@@ -14,12 +14,21 @@ _MAX_FACES = 8192
 
 def observations(snapshots, check=lambda: None):
     groups = []
+    from . import runtime_task_textures
     for ram in snapshots:
+        f3dex1_roots = runtime_task_textures.f3dex1_task_roots(ram, check)
         for root in list(runtime_direct_models._tasks(ram))[:32]:
+            # F3DEX1 reuses opcodes with different meanings; interpreting it
+            # as F3DEX2 can fabricate triangles from matrix commands.
+            if root in f3dex1_roots:
+                continue
             task = bytearray(64)
             struct.pack_into('>I', task, 0, 1)
             struct.pack_into('>I', task, 48, root)
             groups.extend(runtime_generated_lz_models._batches(ram, task, check))
+        groups.extend(runtime_task_textures.f3dex1_triangles(ram, check, roots=f3dex1_roots))
+        if len(groups) >= 256:
+            return groups[:256]
     return groups[:256]
 
 

@@ -138,3 +138,72 @@ def test_task_texture_supports_ci8_with_a_complete_observed_palette(monkeypatch)
     asset, = runtime_textures._task_regions(image, [], lambda: None)
     assert asset['palette_format'] == 'ia16'
     assert runtime_textures.preview(image, asset, {})['media'] == 'image'
+
+
+def test_f3dex1_triangle_batches_follow_segments_and_vertex_cache():
+    ram = f3dex1_fixture()
+    commands = [(0xbc002006, 0x2000), (0x0400103f, 0x08000000),
+                (0xb1020006, 0x00020604), (0xb8000000, 0)]
+    for i, command in enumerate(commands):
+        struct.pack_into('>II', ram, 0x1000+8*i, *command)
+    groups = runtime_task_textures.f3dex1_triangles(bytes(ram))
+    assert len(groups) == 1 and len(groups[0]) == 2
+    assert groups[0][0] == (bytes(ram[0x2010:0x2020]), bytes(ram[0x2000:0x2010]), bytes(ram[0x2030:0x2040]))
+    # Unknown segment invalidates the load instead of borrowing old cache contents.
+    struct.pack_into('>I', ram, 0x100c, 0x09000000)
+    assert runtime_task_textures.f3dex1_triangles(bytes(ram)) == []
+
+
+def test_f3dex1_matrix_change_invalidates_cache_and_bad_indices_are_ignored():
+    ram = f3dex1_fixture()
+    commands = [(0xbc002006, 0x2000), (0x0400103f, 0x08000000),
+                (0xb1020006, 0x00020604), (0x01000000, 0),
+                (0xb1020006, 0x00020604), (0xb8000000, 0)]
+    for i, command in enumerate(commands):
+        struct.pack_into('>II', ram, 0x1000+8*i, *command)
+    groups = runtime_task_textures.f3dex1_triangles(bytes(ram))
+    assert len(groups) == 1 and len(groups[0]) == 2
+    struct.pack_into('>II', ram, 0x1010, 0xb1030006, 0x00020605)  # odd cache indices
+    assert not runtime_task_textures.f3dex1_triangles(bytes(ram))
+
+
+def test_f3dex1_triangle_commands_respect_nonzero_cache_slot():
+    ram = bytearray(0x1000)
+    for i in range(4):
+        ram[0x400+i*16:0x410+i*16] = bytes([i+1])*16
+    commands = [(0x0408103f, 0x80000400),  # four vertices starting at cache slot four
+                (0xb1080a0c, 0x00080c0e),  # two triangles
+                (0xbf000000, 0x00080a0c),  # one triangle
+                (0xb5000000, 0x080a0c0e)]  # quad, two triangles
+    trace = b''.join(struct.pack('>II', *command) for command in commands)
+    groups = runtime_task_textures._f3dex1_trace_faces(bytes(ram), trace, lambda: None)
+    assert len(groups) == 1 and len(groups[0]) == 5
+    assert groups[0][0] == (bytes([1])*16, bytes([2])*16, bytes([3])*16)
+    assert groups[0][-1] == (bytes([1])*16, bytes([3])*16, bytes([4])*16)
+
+
+def test_f3dex1_batches_reach_shared_runtime_geometry_observations():
+    from decompassets.n64 import runtime_rnc_chunk_models
+
+    ram = f3dex1_fixture()
+    commands = [(0xbc002006, 0x2000), (0x0400103f, 0x08000000),
+                (0xb1020006, 0x00020604), (0xb8000000, 0)]
+    for i, command in enumerate(commands):
+        struct.pack_into('>II', ram, 0x1000+8*i, *command)
+    target = runtime_task_textures.f3dex1_triangles(bytes(ram))[0]
+    assert target in runtime_rnc_chunk_models.observations([bytes(ram)])
+
+
+def test_known_f3dex1_task_is_not_interpreted_as_f3dex2(monkeypatch):
+    from decompassets.n64 import runtime_generated_lz_models, runtime_rnc_chunk_models
+
+    ram = f3dex1_fixture()
+    commands = [(0xbc002006, 0x2000), (0x0400103f, 0x08000000),
+                (0xb1020006, 0x00020604), (0xb8000000, 0)]
+    for i, command in enumerate(commands):
+        struct.pack_into('>II', ram, 0x1000+8*i, *command)
+    calls = []
+    monkeypatch.setattr(runtime_generated_lz_models, '_batches', lambda *args: calls.append(True) or [])
+    groups = runtime_rnc_chunk_models.observations([bytes(ram)])
+    assert groups == runtime_task_textures.f3dex1_triangles(bytes(ram))
+    assert not calls
