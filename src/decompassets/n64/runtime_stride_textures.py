@@ -2,7 +2,7 @@
 import hashlib
 import struct
 from collections import defaultdict, deque
-from itertools import islice
+from itertools import chain, islice
 
 from .. import formats
 from . import stride_rle
@@ -34,12 +34,14 @@ def _windows(data):
             break
 
 
-def _observed(ram, commands):
+def _observed(ram, commands, *, check=lambda: None):
     """Read a CI8 tile only after a complete 256-color palette load."""
     palette = None
     valid_tlut_at = -1
     mode = None
     for i, group in enumerate(_windows(commands)):
+        if i % 4096 == 0:
+            check()
         source = group[0]
         if len(source) == 2 and source[0] >> 24 == 0xef:
             mode = (source[0] >> 14) & 3
@@ -82,12 +84,13 @@ def _observed(ram, commands):
 
 def regions(image, captures, *, context=None, check=lambda: None):
     """Match complete observed pixels to one loader-backed decompressed resource."""
-    observed = [item for ram, commands in captures for item in _observed(ram, commands)]
-    if not observed:
+    observed = (item for ram, commands in captures for item in _observed(ram, commands, check=check))
+    first = next(observed, None)
+    if first is None:
         return []
     resources = stride_rle.resources(image, context=context, check=check)
     found = {}
-    for pixels, palette, width, height, palette_format in observed:
+    for pixels, palette, width, height, palette_format in chain((first,), observed):
         check()
         matches = []
         for start, size, raw in resources:
@@ -99,7 +102,7 @@ def regions(image, captures, *, context=None, check=lambda: None):
         if len(matches) != 1:
             continue
         start, size, raw, offset = matches[0]
-        found[start, offset, palette, palette_format] = (size, raw, dict(offset=offset, width=width, height=height,
+        found[start, offset, width, height, palette, palette_format] = (size, raw, dict(offset=offset, width=width, height=height,
                                                         palette=palette.hex(), palette_format=palette_format,
                                                         label=f'{width}×{height} CI8',
                                                         frames=1, palettes=1,
@@ -107,14 +110,14 @@ def regions(image, captures, *, context=None, check=lambda: None):
                                                         preview_settings=dict(format='ci8', width=width, height=height,
                                                                               offset=offset, palette_format=palette_format)))
     groups = defaultdict(list)
-    for (start, _, _, _), (size, raw, item) in found.items():
+    for (start, _, _, _, _, _), (size, raw, item) in found.items():
         groups[start, size, len(raw), hashlib.sha256(raw).hexdigest()].append(item)
     return [dict(offset=start, size=size, kind='image', media='image', layout=LAYOUT, confidence='validated',
                  label='Runtime-backed compressed textures', textures=items, texture_count=len(items),
                  decoded_size=decoded, digest=digest, frames=1, palettes=1, levels=items[0]['levels'],
                  preview_settings=dict(source='rom', format='auto', offset=start, width=items[0]['width'],
                                        height=items[0]['height'], display_format='ci8'),
-                 reason='A graphics capture supplies the dimensions and palette; all pixels match a unique decoded resource.')
+                 reason='A replayed graphics task supplies the dimensions and palette; all pixels match a unique decoded resource.')
             for (start, size, decoded, digest), items in groups.items()]
 
 

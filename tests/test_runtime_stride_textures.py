@@ -60,3 +60,30 @@ def test_preview_requires_unique_exact_pixels_and_unchanged_resource(monkeypatch
         texture.preview(bytes(len(source)), assets[0], {})
     monkeypatch.setattr(texture.stride_rle, 'resources', lambda *_args, **_kwargs: [(0, len(source), pixels*2)])
     assert texture.regions(source, [(ram, _pack(palette+tile))]) == []
+
+
+def test_preview_uses_the_captured_palette_mode(monkeypatch):
+    ram, palette, tile, pixels = _capture()
+    palette[0] = (0xef00c000, 0)
+    source = bytes([0xbf])+pixels[:32]+bytes([0xbf])+pixels[32:]+b'\xff'
+    monkeypatch.setattr(texture.stride_rle, 'resources', lambda *_args, **_kwargs: [(0, len(source), pixels)])
+    asset, = texture.regions(source, [(ram, _pack(palette+tile))])
+    original = formats.preview
+    seen = []
+    def preview(data, options):
+        seen.append(options['palette_format'])
+        return original(data, options)
+    monkeypatch.setattr(formats, 'preview', preview)
+    assert n64.preview(source, asset, {})['media'] == 'image'
+    assert seen == ['ia16']
+    assert asset['textures'][0]['preview_settings']['palette_format'] == 'ia16'
+
+
+def test_scanning_commands_checks_for_cancellation_before_any_texture():
+    calls = []
+    def check():
+        calls.append(None)
+        if len(calls) == 2:
+            raise RuntimeError('cancelled')
+    with pytest.raises(RuntimeError, match='cancelled'):
+        texture.regions(b'', [(b'', _pack([(0, 0)] * 4104))], check=check)
