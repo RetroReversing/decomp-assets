@@ -142,7 +142,8 @@ def regions(image, snapshots, assets, *, check=lambda: None, progress=lambda _: 
         matrices = [vertex[1] for vertex in vertices]
         scales = [vertex[2] if vertex[3] is False else None for vertex in vertices]
         colors = [vertex[4] for vertex in vertices]
-        identity = encoded, tuple(matrices), tuple(tuple(f) for f in faces), tuple(tiles)
+        identity = (encoded, tuple(matrices), tuple(tuple(f) for f in faces), tuple(tiles),
+                    tuple(scales), tuple(colors))
         if identity in seen:
             continue
         seen.add(identity)

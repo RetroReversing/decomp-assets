@@ -107,6 +107,24 @@ def test_distinct_views_precede_copies_for_ambiguous_sources(monkeypatch):
     assert all(len(row['meshes']) == 2 and not row['truncated'] for row in rows)
 
 
+def test_captured_views_keep_distinct_texture_scales_and_vertex_color_state(monkeypatch):
+    image, assets, _ = fixture(monkeypatch)
+    original, = view.observations([])
+
+    def state(scale, colors):
+        return [(tuple((vertex[0], vertex[1], scale, False, colors) for vertex in face), tile)
+                for face, tile in original]
+
+    monkeypatch.setattr(view, 'observations', lambda *args, **kwargs: [
+        original, state((16384, 32768), True), state((32768, 32768), False), original,
+    ])
+    asset, = paired.regions(image, [b'ram'], assets)
+    assert len(asset['meshes']) == 3
+    first, scaled, uncolored = [paired.preview(image, asset, {'mesh': i}) for i in range(3)]
+    assert scaled['surfaces'][0]['uv'][0][0] == first['surfaces'][0]['uv'][0][0] / 2
+    assert first['surfaces'][0]['colors'][0] != uncolored['surfaces'][0]['colors'][0]
+
+
 def test_task_material_can_use_a_checked_directory_member_without_a_static_texture(monkeypatch):
     image, assets, decoded = fixture(monkeypatch)
     monkeypatch.setattr(paired.paired_resources, 'directories', lambda image, check: iter([(64, [(100, 4)])]))
