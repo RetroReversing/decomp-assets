@@ -1,7 +1,7 @@
 """Local FORM geometry in packed main filesystem files.
 
-VTX1 and FAC1 layouts follow the public-domain PartyPlanner64 FORM reader;
-object transforms, materials and animation are not reconstructed here.
+VTX1, FAC1, MAT1 and COL1 layouts follow the public-domain PartyPlanner64 FORM
+reader; object transforms, textures and animation are not reconstructed here.
 """
 import math
 import struct
@@ -12,11 +12,26 @@ from . import mainfs
 LAYOUT = 'mainfs-form-model'
 
 
+def _colors(chunks):
+    """Resolve bounded material color indices; ambiguous metadata stays white."""
+    colors, materials = chunks.get(b'COL1'), chunks.get(b'MAT1')
+    if not colors or not materials or len(colors) < 2 or len(materials) < 2:
+        return None
+    ncolors = int.from_bytes(colors[:2], 'big')
+    nmaterials = int.from_bytes(materials[:2], 'big')
+    if 2 + 4*ncolors > len(colors) or 2 + 12*nmaterials > len(materials):
+        return None
+    # The reference reader uses RGB; the fourth byte's opacity is not established.
+    palette = [list(colors[2+4*i:5+4*i]) + [255] for i in range(ncolors)]
+    indices = [int.from_bytes(materials[4+12*i:6+12*i], 'big') for i in range(nmaterials)]
+    return [palette[i] if i < len(palette) else None for i in indices]
+
+
 def geometry(data):
     """Decode a complete vertex/face pair, rejecting unsupported face types."""
     if data[:4] != b'FORM':
         return None
-    chunks = {}
+    chunks, ambiguous = {}, set()
     at = 8
     while at + 8 <= len(data):
         tag = data[at:at+4]
@@ -31,14 +46,18 @@ def geometry(data):
         at += 4
         if at + length > len(data):
             return None
-        if tag in (b'VTX1', b'FAC1'):
+        if tag in (b'VTX1', b'FAC1', b'COL1', b'MAT1'):
             if tag in chunks:
-                return None
-            chunks[tag] = data[at:at+length]
+                if tag in (b'VTX1', b'FAC1'):
+                    return None
+                ambiguous.add(tag)
+            else:
+                chunks[tag] = data[at:at+length]
         at += length + (length & 1)
     if at != len(data) or b'VTX1' not in chunks or b'FAC1' not in chunks:
         return None
     v, f = chunks[b'VTX1'], chunks[b'FAC1']
+    materials = _colors({k: v for k, v in chunks.items() if k not in ambiguous})
     if len(v) < 8 or len(f) < 8:
         return None
     count = int.from_bytes(v[:2], 'big')
@@ -62,10 +81,15 @@ def geometry(data):
         entries = [struct.unpack_from('>Hhff', f, pos+12*i) for i in range(number)]
         if any(e[0] >= count or not math.isfinite(e[2]) or not math.isfinite(e[3]) for e in entries):
             return None
+        material, _, mode = struct.unpack_from('>hhB', f, pos+12*number)
         for a, b, c in ([(0, 1, 2)] if number == 3 else [(0, 1, 2), (0, 2, 3)]):
             selected = [entries[a], entries[b], entries[c]]
+            indices = [material]*3 if mode == 0x36 else [e[1] for e in selected] if mode == 0x37 else []
+            colors = ([materials[i] for i in indices] if materials is not None and len(indices) == 3
+                      and all(0 <= i < len(materials) and materials[i] is not None for i in indices)
+                      else [[255, 255, 255, 255]]*3)
             surfaces.append(dict(indices=[e[0] for e in selected], uv=[[e[2], e[3]] for e in selected],
-                                 colors=[[255, 255, 255, 255]]*3, material=0))
+                                 colors=colors, material=0))
         pos += 12*number + 5
     return vertices, surfaces
 
@@ -114,5 +138,5 @@ def preview(image, asset, selection):
     return dict(media='model', vertices=vertices, triangles=len(surfaces), edges=sorted(edges),
                 points=sorted({i for s in surfaces for i in s['indices']}), surfaces=surfaces, materials=[],
                 details=dict(format='FORM local geometry', vertices=len(vertices), triangles=len(surfaces)),
-                note='Local geometry only; object transforms, materials and animation are separate.',
+                note='Local geometry with available face and vertex colors; object transforms, textures and animation are separate.',
                 settings=asset['preview_settings'])
