@@ -104,6 +104,7 @@ def regions(image, *, context=None, **kwargs):
         chunked_zlib,
         compact_mio_models,
         compact_mio_textures,
+        compressed_directory_mpeg,
         constructed_resource_textures,
         dean_audio,
         deflate_catalog,
@@ -360,6 +361,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(rzip_catalog.regions(image,**kwargs))
     known.extend(rzip_models.regions(image,**kwargs))
     known.extend(rzip_audio.regions(image,**kwargs))
+    known.extend(compressed_directory_mpeg.regions(image,**kwargs))
     known.extend(prefixed_texture_catalog.regions(image,**kwargs))
     known.extend(prefixed_texture_models.regions(image,**kwargs))
     known.extend(rle_font_atlas.regions(image,**kwargs))
@@ -570,6 +572,7 @@ def preview(data, asset, selection):
         chunked_zlib,
         compact_mio_models,
         compact_mio_textures,
+        compressed_directory_mpeg,
         constructed_resource_textures,
         dean_audio,
         deflate_catalog,
@@ -958,6 +961,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == rzip_catalog.TEXTURE:return rzip_catalog.preview(data,asset,selection)
     if asset.get('layout') == rzip_models.MODEL:return rzip_models.preview(data,asset,selection)
     if asset.get('layout') == rzip_audio.LAYOUT:return rzip_audio.preview(data,asset,selection)
+    if asset.get('layout') == compressed_directory_mpeg.LAYOUT:return compressed_directory_mpeg.preview(data,asset,selection)
     if asset.get('layout') == prefixed_texture_catalog.LAYOUT:return prefixed_texture_catalog.preview(data,asset,selection)
     if asset.get('layout') == prefixed_texture_models.LAYOUT:return prefixed_texture_models.preview(data,asset,selection)
     if asset.get('layout') == ia_font_textures.LAYOUT:return ia_font_textures.preview(data,asset,selection)
