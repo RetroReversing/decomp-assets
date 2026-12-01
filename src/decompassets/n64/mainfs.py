@@ -195,9 +195,17 @@ def form_images(data):
             fmt = {4: 'i4', 8: 'i8'}.get(bits)
             if not fmt or size*8 != width*height*bits or 0xD + size > length:continue
             items.append(_item(fmt, width, height, at + 0xD))
-        elif kind in (0x125, 0x126, 0x127):
+        elif kind == 0x125:
+            # The bitmap loader selects intensity/alpha and maps the header's
+            # bit depth to the render tile's size, including 4- and 16-bit.
             size = int.from_bytes(data[at+0xB:at+0xD], 'big')
-            fmt = {0x125: 'ia8', 0x126: 'rgb888'}.get(kind) or {16: 'rgba5551-be', 32: 'rgba8888'}.get(data[at+4])
+            bits = data[at+4]
+            fmt = {4: 'ia4', 8: 'ia8', 16: 'ia16'}.get(bits)
+            if not fmt or size*8 != width*height*bits or 0xD + size > length:continue
+            items.append(_item(fmt, width, height, at + 0xD))
+        elif kind in (0x126, 0x127):
+            size = int.from_bytes(data[at+0xB:at+0xD], 'big')
+            fmt = 'rgb888' if kind == 0x126 else {16: 'rgba5551-be', 32: 'rgba8888'}.get(data[at+4])
             bits = {'ia8': 8, 'rgb888': 24, 'rgba5551-be': 16, 'rgba8888': 32}.get(fmt)
             if not fmt or size != width*height*bits//8 or 0xD + size > length:continue
             items.append(_item(fmt, width, height, at + 0xD))

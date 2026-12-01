@@ -58,6 +58,24 @@ def test_form_intensity_images_use_the_declared_pixel_depth():
     assert mainfs.form_images(form([(b'BMP1', bytes(bad))])) is None
 
 
+def test_form_intensity_alpha_images_use_the_declared_pixel_depth():
+    packed = [struct.pack('>HHBHHHH', i, 0x125, bits, 2, 1, 0, len(body)) + body
+              for i, (bits, body) in enumerate(((4, bytes.fromhex('1f')), (8, bytes.fromhex('0fff')),
+                                                 (16, bytes.fromhex('00ffffff'))))]
+    raw = form([(b'BMP1', data) for data in packed])
+    items = mainfs.form_images(raw)
+    assert [item['preview_settings']['format'] for item in items] == ['ia4', 'ia8', 'ia16']
+    image = bytes(0x40) + filesystem([[(1, raw, lz(raw))], []]) + bytes(8)
+    asset = next(a for a in n64.regions(image) if a.get('layout') == 'mainfs')
+    for index in range(3):
+        shown = n64.preview(image, asset, {'texture': index})
+        rgba = pixels(base64.b64decode(shown['data_url'].split(',')[1]))
+        assert rgba == bytes([0, 0, 0, 255, 255, 255, 255, 255])
+    bad = bytearray(packed[-1])
+    struct.pack_into('>H', bad, 11, 3)
+    assert mainfs.form_images(form([(b'BMP1', bytes(bad))])) is None
+
+
 def filesystem(directories):
     """directories: lists of (packing type, raw data, packed data)."""
     head = 4 + 4*len(directories)
