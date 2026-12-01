@@ -87,7 +87,9 @@ def regions(image, captures, *, context=None, check=lambda: None):
         found[start, offset, palette] = (size, raw, dict(offset=offset, width=width, height=height,
                                                         palette=palette.hex(), label=f'{width}×{height} CI8',
                                                         frames=1, palettes=1,
-                                                        levels=[dict(width=width, height=height, offset=0)]))
+                                                        levels=[dict(width=width, height=height, offset=0)],
+                                                        preview_settings=dict(format='ci8', width=width, height=height,
+                                                                              offset=offset)))
     groups = defaultdict(list)
     for (start, _, _), (size, raw, item) in found.items():
         groups[start, size, len(raw), hashlib.sha256(raw).hexdigest()].append(item)

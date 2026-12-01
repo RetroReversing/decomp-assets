@@ -3,7 +3,7 @@ import struct
 
 import pytest
 
-from decompassets import formats
+from decompassets import formats, n64
 from decompassets.n64 import runtime_stride_textures as texture
 
 
@@ -49,7 +49,8 @@ def test_preview_requires_unique_exact_pixels_and_unchanged_resource(monkeypatch
     monkeypatch.setattr(texture.stride_rle, 'resources', lambda *_args, **_kwargs: [(0, len(source), pixels)])
     assets = texture.regions(source, [(ram, _pack(palette+tile))])
     assert len(assets) == 1 and assets[0]['texture_count'] == 1
-    assert texture.preview(source, assets[0], {})['data_url'].startswith('data:image/png;base64,')
+    assert n64.preview(source, assets[0], {})['data_url'].startswith('data:image/png;base64,')
+    assert assets[0]['textures'][0]['preview_settings']['format'] == 'ci8'
     with pytest.raises(formats.AssetError):
         texture.preview(bytes(len(source)), assets[0], {})
     monkeypatch.setattr(texture.stride_rle, 'resources', lambda *_args, **_kwargs: [(0, len(source), pixels*2)])
