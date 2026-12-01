@@ -18,7 +18,7 @@
 - runtime_rnc_task_ci4.py: task-drawn CI4 tiles and palettes backed by checked RNC resources.
 - runtime_lzo_block_ci4.py: captured CI4 textures in LZO resources after nibble and palette conversion.
 - lzo_resource_audio.py, lzo_resource_textures.py, lzo_resource_animation.py: named cartridge assets.
-- runtime_sprite_streams.py: captured indexed sprites in bounded backwards-copy banks.
+- runtime_sprite_streams.py: captured indexed sprites and group-correlated palettes in bounded backwards-copy banks.
 - runtime_full_tiled.py: complete non-indexed images identified by captured tiled loads.
 - rnc_textures.py: descriptor-table texture banks inside byte-sum RNC blocks.
 - rnc_segmented_resources.py: display lists, textures and vertices in checked consecutive RNC blocks.

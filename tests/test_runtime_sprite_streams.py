@@ -55,3 +55,75 @@ def test_backreferences_and_exact_stream_extent():
     assert sprites.unpack(stream+b'\0',4) is None
     assert sprites.unpack(stream,3) is None
     assert sprites.unpack(stream[:-1],4) is None
+
+
+def grouped_fixture(groups):
+    """Build valid grouped streams with a palette identifier per sprite."""
+    entries, packed_groups, pixels = [], [], []
+    cursor = 0
+    for group in groups:
+        payload = bytearray()
+        for value, palette_id in group:
+            raw = bytes((i + value) % 256 for i in range(128))
+            packed = b''.join(b'\0' + raw[i:i+8] for i in range(0, len(raw), 8)) + b'\1\0\0'
+            entries.append(struct.pack('>IIhhHHIHBB', len(payload), len(packed), 0, 0, 16, 8, palette_id, 256, 0, 9))
+            payload.extend(packed)
+            pixels.append(raw)
+        packed_groups.append((cursor, bytes(payload)))
+        cursor += len(payload)
+    header = struct.pack('>IHHHH', 0, len(entries), len(groups), 25, 2)
+    directory = b''.join(struct.pack('>II', offset, len(payload)) for offset, payload in packed_groups)
+    image = header + directory + bytes(12) + b''.join(entries) + bytes(24) + b'\xff'*6 + bytes(10)
+    image += b''.join(payload for _, payload in packed_groups)
+    return image, pixels
+
+
+def captured(pixels, indices, palette):
+    import hashlib
+
+    return {(16, 8, hashlib.sha256(pixels[i]).digest()): {palette} for i in indices}
+
+
+def test_repeated_captured_group_palettes_expose_other_sprites(monkeypatch):
+    image, pixels = grouped_fixture([[(1, 5), (2, 5), (3, 5), (4, 6)]])
+    palette = bytes(range(256))*2
+    monkeypatch.setattr(sprites, 'observations', lambda ram, check, *, variants=False: ram)
+    assets = sprites.regions(image, [captured(pixels, [0, 1], palette)])
+    assert [a['confidence'] for a in assets].count('validated') == 2
+    inferred = [a for a in assets if a['confidence'] == 'inferred']
+    assert len(inferred) == 1
+    assert len(inferred[0]['palette_evidence_offsets']) == 2
+    assert sprites.preview(image, inferred[0], {})['media'] == 'image'
+    assert 'runtime use are inferred' in inferred[0]['reason']
+
+
+def test_group_palette_inference_refuses_weak_or_conflicting_evidence(monkeypatch):
+    palette = bytes(range(256))*2
+    other = bytes(reversed(range(256)))*2
+    monkeypatch.setattr(sprites, 'observations', lambda ram, check, *, variants=False: ram)
+    image, pixels = grouped_fixture([[(1, 5), (2, 5), (3, 5)]])
+    assert not [a for a in sprites.regions(image, [captured(pixels, [0], palette)]) if a['confidence'] == 'inferred']
+    mixed = captured(pixels, [0], palette) | captured(pixels, [1], other)
+    assert not [a for a in sprites.regions(image, [mixed]) if a['confidence'] == 'inferred']
+    ambiguous = captured(pixels, [0, 1], palette)
+    ambiguous[next(iter(ambiguous))].add(other)
+    assert not [a for a in sprites.regions(image, [ambiguous]) if a['confidence'] == 'inferred']
+    duplicate, pixels = grouped_fixture([[(1, 5), (1, 5), (2, 5), (3, 5)]])
+    assert not [a for a in sprites.regions(duplicate, [captured(pixels, [0, 2], palette)]) if a['confidence'] == 'inferred']
+    separate, pixels = grouped_fixture([[(1, 5), (3, 5)], [(2, 5), (4, 5)]])
+    assert not [a for a in sprites.regions(separate, [captured(pixels, [0, 2], palette)]) if a['confidence'] == 'inferred']
+
+
+def test_one_snapshot_keeps_multiple_palette_variants_for_same_pixels():
+    _, original, _, palette = fixture()
+    ram = bytearray(original)
+    commands = bytearray(ram[:13*8])
+    struct.pack_into('>I', commands, 4, 0x80000600)
+    ram[128:128+len(commands)] = commands
+    other = bytes(reversed(range(256)))*2
+    ram[0x600:0x800] = other
+    captured = sprites.observations(bytes(ram), lambda: None, variants=True)
+    assert len(captured) == 1
+    assert next(iter(captured.values())) == {palette, other}
+    legacy = sprites.observations(bytes(ram), lambda: None)
+    assert next(iter(legacy.values())) == palette
