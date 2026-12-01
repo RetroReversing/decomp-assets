@@ -78,3 +78,26 @@ def test_captured_views_have_a_global_mesh_budget(monkeypatch):
     assert rows[0]['meshes'][0]['source_count'] == 2
     assert rows[0]['truncated'] is True
     assert 'capture limit was reached' in paired.preview(image, rows[0], {'mesh': 0})['note']
+
+
+def test_task_material_can_use_a_checked_directory_member_without_a_static_texture(monkeypatch):
+    image, assets, decoded = fixture(monkeypatch)
+    monkeypatch.setattr(paired.paired_resources, 'directories', lambda image, check: iter([(64, [(100, 4)])]))
+    monkeypatch.setattr(paired.paired_resources, 'unpack', lambda image, offset, size: decoded.get(offset))
+    asset, = paired.regions(image, [b'ram'], assets[:1])
+    material, = asset['meshes'][0]['materials']
+    assert material['directory'] == 64
+    assert paired.preview(image, asset, {'mesh': 0})['materials'][0]['state'] == 'linked'
+    monkeypatch.setattr(paired.paired_resources, 'directories', lambda image, check: iter([]))
+    with pytest.raises(formats.AssetError):
+        paired.preview(image, asset, {'mesh': 0})
+
+
+def test_directory_budget_keeps_already_verified_views_and_reports_limit(monkeypatch):
+    image, assets, decoded = fixture(monkeypatch)
+    monkeypatch.setattr(paired, '_MAX_RESOURCES', 2)
+    monkeypatch.setattr(paired.paired_resources, 'directories', lambda image, check: iter([(64, [(120, 4)])]))
+    monkeypatch.setattr(paired.paired_resources, 'unpack', lambda image, offset, size: decoded.get(offset))
+    asset, = paired.regions(image, [b'ram'], assets)
+    assert asset['truncated'] is True
+    assert 'capture limit' in paired.preview(image, asset, {'mesh': 0})['note']

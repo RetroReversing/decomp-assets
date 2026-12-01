@@ -16,8 +16,10 @@ _MAX_TOTAL_FACES = 32768
 
 
 def _resources(image, assets, check):
-    """Decode bounded, already recognized paired members only once."""
+    """Decode recognized assets and members of validated paired directories."""
     result, total = {}, 0
+    directory_sources = {}
+    incomplete = False
     for asset in assets:
         check()
         if asset.get('layout') not in ('paired-resource-models', 'paired-resource-textures'):
@@ -32,38 +34,61 @@ def _resources(image, assets, check):
         if key in result:
             continue
         if len(result) >= _MAX_RESOURCES:
-            return {}
+            return {}, {}, True
         raw = paired_resources.unpack_asset(image, asset)
         if not raw:
             continue
         total += len(raw)
         if total > _MAX_TOTAL:
-            return {}
+            return {}, {}, True
         result[key] = bytes(raw)
-    return result
+    # A texture need not contain its own display list: a task can load
+    # pixels and a palette from a separately indexed resource.
+    for directory, members in paired_resources.directories(image, check):
+        for offset, size in members:
+            check()
+            key = (offset, size, None)
+            if key in result:
+                directory_sources.setdefault(key, directory)
+                continue
+            if len(result) >= _MAX_RESOURCES:
+                incomplete = True
+                break
+            raw = paired_resources.unpack(image, offset, size)
+            if not raw:
+                continue
+            total += len(raw)
+            if total > _MAX_TOTAL:
+                incomplete = True
+                break
+            result[key] = bytes(raw)
+            directory_sources.setdefault(key, directory)
+        if incomplete:
+            break
+    return result, directory_sources, incomplete
 
 
 def regions(image, snapshots, assets, *, check=lambda: None, progress=lambda _: None):
     """Link captured faces only to resources containing their exact vertices and tiles."""
     layouts = {a.get('layout') for a in assets}
-    if not {'paired-resource-models', 'paired-resource-textures'} <= layouts:
+    if 'paired-resource-models' not in layouts:
         return []
     progress(dict(phase='Matching captured CI8 views', done=0, total=1))
     groups = view.observations(snapshots, check=check, include_materials=True, include_single=True,
                                material_formats=('ci8',))
     if not groups:
         return []
-    resources = _resources(image, assets, check)
+    resources, directory_sources, incomplete = _resources(image, assets, check)
     if not resources:
         return []
     model_keys = {(a.get('offset'), a.get('size'), a.get('codec')) for a in assets
                   if a.get('layout') == 'paired-resource-models'}
     texture_keys = {(a.get('offset'), a.get('size'), a.get('codec')) for a in assets
-                    if a.get('layout') == 'paired-resource-textures'}
+                    if a.get('layout') == 'paired-resource-textures'} | set(directory_sources)
     by_source, seen = {}, set()
     emitted = emitted_faces = 0
     # The task tracer also bounds its groups and faces before this matcher.
-    truncated = len(groups) >= view._MAX_GROUPS or sum(map(len, groups)) >= view._MAX_TOTAL_FACES
+    truncated = incomplete or len(groups) >= view._MAX_GROUPS or sum(map(len, groups)) >= view._MAX_TOTAL_FACES
     for group in groups:
         check()
         vertices, indices, faces, tiles = [], {}, [], []
@@ -109,7 +134,7 @@ def regions(image, snapshots, assets, *, check=lambda: None, progress=lambda _: 
                     materials.append(dict(source=key[0], size=key[1], codec=key[2],
                         digest=hashlib.sha256(resources[key]).hexdigest(), offset=at, palette_offset=palette_at,
                         width=width, height=height, palette_format=palette_format, wrap=wrap,
-                        source_count=len(matches)))
+                        source_count=len(matches), directory=directory_sources.get(key)))
             face_materials.append(material_indices[tile])
         if not materials:
             continue
@@ -166,6 +191,11 @@ def preview(image, asset, selection):
             raise ValueError
         materials, budget = [], 0
         for source in sources:
+            directory = source.get('directory')
+            if directory is not None and (type(directory) is not int or not any(
+                    start == directory and (source['source'], source['size']) in members
+                    for start, members in paired_resources.directories(image, lambda: None))):
+                raise ValueError
             texture = paired_resources.unpack_asset(image, dict(offset=source['source'], size=source['size'],
                                                                  codec=source.get('codec')))
             if not texture or hashlib.sha256(texture).hexdigest() != source['digest']:
