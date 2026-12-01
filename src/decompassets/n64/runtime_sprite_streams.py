@@ -2,6 +2,7 @@
 import hashlib
 import re
 import struct
+from collections import defaultdict
 
 from .. import formats
 from .runtime_full_tiled import _COMMAND, _LOAD
@@ -12,6 +13,7 @@ MAX_SPRITES = 4096
 MAX_OUTPUT = 1024 * 1024
 MAX_PACKED = 2 * 1024 * 1024
 MAX_EXPANDED = 128 * 1024 * 1024
+MAX_INFERRED = 4096
 
 
 def unpack(data, expected):
@@ -54,7 +56,7 @@ def unpack(data, expected):
     return None
 
 
-def banks(image, check=lambda: None):
+def banks(image, check=lambda: None, *, detailed=False):
     """Validate the two directories and every group extent before decoding."""
     count = 0
     for match in re.finditer(b'\x00\x19\x00\x02', image):
@@ -100,7 +102,8 @@ def banks(image, check=lambda: None):
                 break
             cursor += size
             if codec == 9 and colors > 16 and width*height <= MAX_OUTPUT:
-                rows.append((data_start+directory[group][0]+rel,size,width,height))
+                row = (data_start+directory[group][0]+rel,size,width,height)
+                rows.append((*row, group, palette) if detailed else row)
         if valid and group == groups-1 and cursor == directory[group][1]:
             yield rows
             count += 1
@@ -108,7 +111,7 @@ def banks(image, check=lambda: None):
                 return
 
 
-def observations(ram, check):
+def observations(ram, check, *, variants=False):
     """Capture full CI8 tiled loads and the immediately preceding 256-color TLUT."""
     result = {}
     for match in _LOAD.finditer(ram):
@@ -145,40 +148,91 @@ def observations(ram, check):
         pixels = bytes(ram[pointer:pointer+size])
         if len(set(pixels)) < 4 or len(set(palette)) < 4:
             continue
-        result.setdefault((width,height,hashlib.sha256(pixels).digest()),palette)
+        key = (width,height,hashlib.sha256(pixels).digest())
+        if variants:
+            result.setdefault(key, set()).add(palette)
+        else:
+            result.setdefault(key, palette)
         if len(result) >= 512:
             break
     return result
 
 
 def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
-    seen = {}
+    seen = defaultdict(set)
     for ram in snapshots:
-        seen.update(observations(ram,check))
+        for key, palettes in observations(ram, check, variants=True).items():
+            seen[key].update(palettes)
     if not seen:
         return []
-    dimensions = {(w,h) for w,h,_ in seen}
+    dimensions = {(w, h) for w, h, _ in seen}
     result = []
     expanded = 0
-    for bank in banks(image,check):
-        for start,size,width,height in bank:
+    parsed = list(banks(image, check, detailed=True))
+    matches = defaultdict(list)
+    sources = defaultdict(set)
+    # Count all sources of captured pixels before using a match to infer a
+    # group palette: identical bytes in two records cannot identify either.
+    for bank_no, bank in enumerate(parsed):
+        for start, size, width, height, group, palette_id in bank:
             check()
-            if (width,height) not in dimensions:
+            if (width, height) not in dimensions:
                 continue
             expanded += width*height
             if expanded > MAX_EXPANDED:
                 return result
-            decoded = unpack(image[start:start+size],width*height)
+            decoded = unpack(image[start:start+size], width*height)
             if decoded is None:
                 continue
-            palette = seen.get((width,height,hashlib.sha256(decoded).digest()))
-            if palette is None:
-                continue
-            result.append(dict(offset=start,size=size,kind='image',media='image',layout=LAYOUT,
-                               confidence='validated',label=f'CI8 {width}×{height} · captured sprite',
-                               width=width,height=height,format='ci8',palette=palette.hex(),palettes=1,
-                               preview_settings=dict(source='rom',format='auto',display_format='CI8',offset=start),
+            key = (width, height, hashlib.sha256(decoded).digest())
+            if key in seen:
+                sources[key].add(start)
+                matches[(bank_no, group, palette_id)].append((start, size, width, height, key))
+
+    observed_offsets = set()
+    for (bank_no, group, palette_id), rows in matches.items():
+        for start, size, width, height, key in rows:
+            # Preserve the existing captured preview even if this texture can
+            # be found at another offset. Inference below is stricter.
+            palette = sorted(seen[key])[0]
+            result.append(dict(offset=start, size=size, kind='image', media='image', layout=LAYOUT,
+                               confidence='validated', label=f'CI8 {width}×{height} · captured sprite',
+                               width=width, height=height, format='ci8', palette=palette.hex(), palettes=1,
+                               preview_settings=dict(source='rom', format='auto', display_format='CI8', offset=start),
                                reason='A bounded sprite table and end-marked stream decode to the complete pixels in a captured CI8 tile; its palette was captured with the load.'))
+            observed_offsets.add(start)
+
+    inferred = 0
+    for (bank_no, group, palette_id), rows in matches.items():
+        check()
+        unique = [(start, key, next(iter(seen[key]))) for start, _, _, _, key in rows
+                  if len(sources[key]) == 1 and len(seen[key]) == 1]
+        # Refuse the entire group on conflicting captures, including an
+        # ambiguous source; never select whichever palette happened to be last.
+        if (len({key[2] for _, key, _ in unique}) < 2
+                or any(len(seen[key]) != 1 or len(sources[key]) != 1 for _, _, _, _, key in rows)
+                or len({palette for _, _, palette in unique}) != 1):
+            continue
+        palette = unique[0][2]
+        evidence = sorted(start for start, _, _ in unique)
+        for start, size, width, height, other_group, other_palette in parsed[bank_no]:
+            if other_group != group or other_palette != palette_id or start in observed_offsets:
+                continue
+            check()
+            expanded += width*height
+            if expanded > MAX_EXPANDED:
+                return result
+            if unpack(image[start:start+size], width*height) is None:
+                continue
+            inferred += 1
+            if inferred > MAX_INFERRED:
+                return result
+            result.append(dict(offset=start, size=size, kind='image', media='image', layout=LAYOUT,
+                               confidence='inferred', label=f'CI8 {width}×{height} · group palette inferred',
+                               width=width, height=height, format='ci8', palette=palette.hex(), palettes=1,
+                               palette_evidence_offsets=evidence,
+                               preview_settings=dict(source='rom', format='auto', display_format='CI8', offset=start),
+                               reason='Several independently captured sprites in this group share the same stored identifier and captured palette. This sprite and its runtime use are inferred.'))
     return result
 
 
