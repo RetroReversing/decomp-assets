@@ -25,7 +25,7 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_inf
             return None
         size, kind, identity = struct.unpack_from('>HBH', data, pos)
         end, body = pos + size + 2, pos + 5
-        if size < 3 or end > len(data) or identity in nodes:
+        if size < 3 or end > len(data):
             return None
         children, faces = [], None
         if kind == 0x3d:
@@ -51,15 +51,15 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_inf
         else:
             # Other nodes may carry skeletons or other data. Unreachable ones
             # do not affect a completely proven basic tree.
-            nodes[identity] = (kind, [], None, None)
+            nodes.setdefault(identity, []).append((kind, [], None, None))
             pos = end
             continue
         values = struct.unpack_from('>9f', data, transform)
         if not all(math.isfinite(x) and abs(x) <= 1e6 for x in values):
             return None
-        nodes[identity] = (kind, children, faces, values)
+        nodes.setdefault(identity, []).append((kind, children, faces, values))
         pos = end
-    if 0 not in nodes:
+    if 0 not in nodes or len(nodes[0]) != 1:
         return None
     skls = {}
     for chunk in skeletons:
@@ -106,10 +106,19 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_inf
                         break
                     child += sibling
             continue
+        if key[0] == 'obj':
+            identity = key[1]
+            group = nodes.get(identity)
+            if group is None or len(pending) + len(group) > 65536:
+                return None
+            # The format permits several entries with one global ID. A
+            # reference names the entire ordered group, not just one entry.
+            pending.extend((('entry', identity, i), parents, ancestors) for i in reversed(range(len(group))))
+            continue
         identity = key[1]
-        if identity not in nodes:
+        if identity not in nodes or key[2] >= len(nodes[identity]):
             return None
-        kind, children, faces, values = nodes[identity]
+        kind, children, faces, values = nodes[identity][key[2]]
         if kind in (0x3e, 0x61):
             # The reference viewer skips these non-mesh object types; their
             # purpose remains unknown, so label the result as partial.
@@ -120,9 +129,9 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_inf
         chain = (values,) + parents
         if faces is not None:
             for face in faces:
-                if face in face_owners and face_owners[face] != identity:
+                if face in face_owners and face_owners[face] != key:
                     return None
-                face_owners[face] = identity
+                face_owners[face] = key
                 lo, hi = face_surfaces[face]
                 expanded += hi - lo
                 if expanded > 131072:

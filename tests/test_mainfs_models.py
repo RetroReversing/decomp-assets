@@ -75,6 +75,21 @@ def test_detected_model_counts_include_mesh_instances():
     assert (len(preview['vertices']), preview['triangles']) == (8, 4)
 
 
+def test_global_object_id_can_name_a_group_of_meshes():
+    def frame(x):
+        return struct.pack('>9f', x, 0, 0, 0, 0, 0, 1, 1, 1)
+
+    root = b'\x3d' + struct.pack('>H', 0) + struct.pack('>HH', 1, 7) + frame(10)
+    first = b'\x3a' + struct.pack('>H', 7) + struct.pack('>BHH', 0, 0, 1) + frame(2)
+    second = b'\x3a' + struct.pack('>H', 7) + struct.pack('>BHH', 0, 1, 1) + frame(3)
+    objects = struct.pack('>HH', 3, 0) + b''.join(struct.pack('>H', len(x)) + x for x in (root, first, second))
+    vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    surfaces = [dict(indices=[0, 1, 2]), dict(indices=[0, 1, 2])]
+    placed = mainfs_models._place(objects, vertices, surfaces, [(0, 1), (1, 2)])
+    assert placed is not None and len(placed[1]) == 2
+    assert placed[0][0] == [12, 0, 0] and placed[0][3] == [13, 0, 0]
+
+
 def test_static_skeleton_places_child_meshes_and_rejects_broken_links():
     def transform(x):
         return struct.pack('>9f', x, 0, 0, 0, 0, 0, 1, 1, 1)
