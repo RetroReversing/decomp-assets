@@ -143,6 +143,7 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     candidates += list(islice(_deflate_candidates(image,check),4096))
     from . import (
         runtime_burp_models,
+        runtime_burp_textures,
         runtime_deflate_models,
         runtime_edl_models,
         runtime_erz_models,
@@ -357,7 +358,8 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
     scene_models = runtime_chunked_scene_models.regions(image, snapshots, check=check, progress=progress,
                                                         captures=packed_frames)
     scene_textures = runtime_scene_textures.regions(image, scene_models, check=check, progress=progress)
-    return (found + runtime_chunked_models.regions(image, snapshots, check=check, progress=progress)
+    return (found + runtime_burp_textures.regions(image, snapshots, check=check)
+            + runtime_chunked_models.regions(image, snapshots, check=check, progress=progress)
             + scene_models + scene_textures
             + runtime_tiled_ci4.regions(image, snapshots, check=check, progress=progress)
             + runtime_direct_models.regions(image, snapshots, check=check)

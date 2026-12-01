@@ -207,3 +207,13 @@ def test_known_f3dex1_task_is_not_interpreted_as_f3dex2(monkeypatch):
     groups = runtime_rnc_chunk_models.observations([bytes(ram)])
     assert groups == runtime_task_textures.f3dex1_triangles(bytes(ram))
     assert not calls
+
+
+def test_texture_rectangle_draws_even_when_mesh_textures_are_disabled():
+    ram = fixture()
+    # RDP texture rectangles use their own tile; gSPTexture only gates mesh draws.
+    struct.pack_into('>II', ram, 0x1078, 0xe4000000, 0)
+    drawn = runtime_task_textures.observations([bytes(ram)], draws_only=True)
+    assert len(drawn) == 1 and drawn[0][2]['fmt'] == 'ci4'
+    struct.pack_into('>II', ram, 0x1078, 0x05000204, 0)
+    assert not runtime_task_textures.observations([bytes(ram)], draws_only=True)
