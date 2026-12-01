@@ -104,10 +104,20 @@ def preview(image, asset, selection):
         raise formats.AssetError('The model geometry changed. Scan ROM Explorer again.')
     points, faces = _mesh(raw, items[slot]['offset'], items[slot]['count'])
     edges = {tuple(sorted((face[i], face[(i+1)%3]))) for face in faces for i in range(3)}
+    evidence = next((e for e in asset.get('runtime_evidence', []) if e.get('mesh') == slot), None)
+    note = 'Inferred local geometry; placement, materials and animation are separate.'
+    details = dict(format='Compressed object quads', vertices=len(points), triangles=len(faces))
+    if evidence:
+        count, total = evidence.get('observed_quads'), evidence.get('source_quads')
+        if (isinstance(count, int) and isinstance(total, int) and 8 <= count <= total <= items[slot]['count']
+                and count * 5 >= total * 4):
+            note = (f'{count} of {total} distinct local quads were observed at one translation in submitted graphics tasks. '
+                    'Other geometry, materials and animation remain unverified.')
+            details['runtime_observed_quads'] = count
+            details['runtime_source_quads'] = total
     return dict(media='model', vertices=points, triangles=len(faces), edges=sorted(edges),
                 points=list(range(len(points))),
                 surfaces=[dict(indices=face, uv=[[0, 0]]*3, colors=[[255, 255, 255, 255]]*3, material=0)
                           for face in faces], materials=[],
-                details=dict(format='Compressed object quads', vertices=len(points), triangles=len(faces)),
-                note='Inferred local geometry; placement, materials and animation are separate.',
+                details=details, note=note,
                 settings=dict(source='rom', format='auto', offset=start, mesh=slot))
