@@ -815,11 +815,12 @@ def regions(image, *, context=None, check=lambda: None, progress=lambda _: None)
             end = offset+info['size']
             aligned8 = (end+7)//8*8
             short = [aligned8] if aligned8 < adjacent and not any(image[end:aligned8]) else []
-            # Some banks pad the control graph to the next 32-byte boundary.
-            # Test both positions: silent samples can also make the padding
-            # look like audio, so only a unique fully checked table may win.
-            padded=(adjacent+31)//32*32
-            padding=[padded] if padded>adjacent and not any(image[adjacent:padded]) else []
+            # Padding can include an extra aligned block even when the graph
+            # already ends on a 32-byte boundary. Probe a bounded zero prefix;
+            # silent samples can also look like padding, so require one unique
+            # fully checked table among every candidate.
+            padding = [at for at in range(adjacent+16, min(len(image), adjacent+64)+1, 16)
+                       if not any(image[adjacent:at])]
             preceding = _preceding_dense_table(image, info)
             bases=list(dict.fromkeys([*preferred,*short,adjacent,*padding,*anchored,*preceding,
                                       *([offset] if offset in file_relative else [])]))
