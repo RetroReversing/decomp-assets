@@ -21,6 +21,7 @@ def _colors(chunks):
     nmaterials = int.from_bytes(materials[:2], 'big')
     if 2 + 4*ncolors > len(colors) or 2 + 12*nmaterials > len(materials):
         return None
+    # The reference reader uses RGB; the fourth byte's opacity is not established.
     palette = [list(colors[2+4*i:5+4*i]) + [255] for i in range(ncolors)]
     indices = [int.from_bytes(materials[4+12*i:6+12*i], 'big') for i in range(nmaterials)]
     return [palette[i] if i < len(palette) else None for i in indices]
