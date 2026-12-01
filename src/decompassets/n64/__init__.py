@@ -215,6 +215,7 @@ def regions(image, *, context=None, **kwargs):
         rare_audio,
         rare_indexed_textures,
         rare_models,
+        rare_segment_models,
         raw_deflate_lists,
         refpack_first_cache,
         refpack_midx,
@@ -333,6 +334,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(embedded_geometry.regions(image, **kwargs))
     known.extend(grid_tile_meshes.regions(image, **kwargs))
     known.extend(indexed_sprite_banks.regions(image, **kwargs))
+    known.extend(rare_segment_models.regions(image, **kwargs))
     known.extend(rare_indexed_textures.regions(image, **kwargs))
     known.extend(segmented_node_models.regions(image, **kwargs))
     known.extend(deflated_texture_table.regions(image, **kwargs))
@@ -676,6 +678,7 @@ def preview(data, asset, selection):
         rare_assets,
         rare_indexed_textures,
         rare_models,
+        rare_segment_models,
         raw_deflate_lists,
         refpack_first_cache,
         refpack_midx,
@@ -876,6 +879,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == deflated_texture_table.LAYOUT:return deflated_texture_table.preview(data,asset,selection)
     if asset.get('layout') == segmented_node_models.LAYOUT:return segmented_node_models.preview(data,asset,selection)
     if asset.get('layout') == indexed_sprite_banks.LAYOUT:return indexed_sprite_banks.preview(data,asset,selection)
+    if asset.get('layout') == rare_segment_models.LAYOUT:return rare_segment_models.preview(data,asset,selection)
     if asset.get('layout') == rare_indexed_textures.LAYOUT:return rare_indexed_textures.preview(data,asset,selection)
     if asset.get('layout') == grid_tile_meshes.LAYOUT:return grid_tile_meshes.preview(data,asset,selection)
     if asset.get('layout') == indexed_archive_models.LAYOUT:return indexed_archive_models.preview(data,asset,selection)
