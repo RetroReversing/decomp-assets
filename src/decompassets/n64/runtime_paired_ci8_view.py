@@ -85,7 +85,7 @@ def regions(image, snapshots, assets, *, check=lambda: None, progress=lambda _: 
                   if a.get('layout') == 'paired-resource-models'}
     texture_keys = {(a.get('offset'), a.get('size'), a.get('codec')) for a in assets
                     if a.get('layout') == 'paired-resource-textures'} | set(directory_sources)
-    by_source, seen = {}, set()
+    by_source, seen, pending = {}, set(), []
     emitted = emitted_faces = 0
     # The task tracer also bounds its groups and faces before this matcher.
     truncated = incomplete or len(groups) >= view._MAX_GROUPS or sum(map(len, groups)) >= view._MAX_TOTAL_FACES
@@ -146,16 +146,26 @@ def regions(image, snapshots, assets, *, check=lambda: None, progress=lambda _: 
         if identity in seen:
             continue
         seen.add(identity)
-        for key in sources:
+        record = dict(data=encoded, matrices=matrices, faces=faces, uv_scales=scales, color_flags=colors,
+                      materials=materials, face_materials=face_materials, vertices=len(vertices),
+                      triangles=len(faces), source_count=len(sources))
+        pending.append((sources, record))
+
+    # Give each distinct captured view a place before spending the bounded
+    # budget on copies for ambiguous source resources.
+    for source_index in range(_MAX_SOURCES):
+        for sources, record in pending:
+            if source_index >= len(sources):
+                continue
+            key = sources[source_index]
             entries = by_source.setdefault(key, [])
-            if len(entries) >= _MAX_MESHES or emitted >= _MAX_MESHES or emitted_faces + len(faces) > _MAX_TOTAL_FACES:
+            if (len(entries) >= _MAX_MESHES or emitted >= _MAX_MESHES
+                    or emitted_faces + record['triangles'] > _MAX_TOTAL_FACES):
                 truncated = True
                 continue
             emitted += 1
-            emitted_faces += len(faces)
-            entries.append(dict(name=f'Captured view {len(entries)+1}', data=encoded, matrices=matrices,
-                faces=faces, uv_scales=scales, color_flags=colors, materials=materials,
-                face_materials=face_materials, vertices=len(vertices), triangles=len(faces), source_count=len(sources)))
+            emitted_faces += record['triangles']
+            entries.append(dict(name=f'Captured view {len(entries)+1}', **record))
     progress(dict(phase='Matching captured CI8 views', done=1, total=1))
     return [dict(offset=key[0], size=key[1], codec=key[2], digest=hashlib.sha256(resources[key]).hexdigest(),
                  kind='3d model', media='model', layout=LAYOUT, confidence='validated', truncated=truncated,

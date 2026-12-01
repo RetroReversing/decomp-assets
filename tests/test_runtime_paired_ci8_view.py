@@ -80,6 +80,33 @@ def test_captured_views_have_a_global_mesh_budget(monkeypatch):
     assert 'capture limit was reached' in paired.preview(image, rows[0], {'mesh': 0})['note']
 
 
+def test_distinct_views_precede_copies_for_ambiguous_sources(monkeypatch):
+    image, assets, decoded = fixture(monkeypatch)
+    group, = view.observations([])
+    changed = []
+    for face, tile in group:
+        moved = []
+        for vertex in face:
+            matrix = list(vertex[1])
+            matrix[12] += 10
+            moved.append((vertex[0], tuple(matrix), *vertex[2:]))
+        changed.append((tuple(moved), tile))
+    monkeypatch.setattr(view, 'observations', lambda *args, **kwargs: [group, changed])
+    assets.append(dict(offset=120, size=4, layout='paired-resource-models'))
+    decoded[120] = decoded[0]
+    monkeypatch.setattr(paired, '_MAX_MESHES', 2)
+    rows = paired.regions(image, [b'ram'], assets)
+    meshes = [mesh for row in rows for mesh in row['meshes']]
+    assert len(meshes) == 2
+    assert {mesh['matrices'][0][12] for mesh in meshes} == {5, 15}
+    assert all(mesh['source_count'] == 2 for mesh in meshes)
+    assert all(row['truncated'] for row in rows)
+    monkeypatch.setattr(paired, '_MAX_MESHES', 4)
+    rows = paired.regions(image, [b'ram'], assets)
+    assert len(rows) == 2
+    assert all(len(row['meshes']) == 2 and not row['truncated'] for row in rows)
+
+
 def test_task_material_can_use_a_checked_directory_member_without_a_static_texture(monkeypatch):
     image, assets, decoded = fixture(monkeypatch)
     monkeypatch.setattr(paired.paired_resources, 'directories', lambda image, check: iter([(64, [(100, 4)])]))
