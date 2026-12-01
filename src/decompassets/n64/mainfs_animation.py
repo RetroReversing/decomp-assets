@@ -85,7 +85,7 @@ def preview(image, asset, selection):
     kinds = Counter(t['kind'] for t in tracks)
     fields = {'Frames': parsed['frames'], 'Tracks': len(tracks), 'Keyframes': sum(len(t['keyframes']) for t in tracks),
               'Track types': ', '.join(f'{kind}: {count}' for kind, count in sorted(kinds.items()))}
-    for i, track in enumerate(tracks[:8]):
+    for i, track in enumerate(tracks):
         keyframes = track['keyframes']
         first = f"frame {keyframes[0][0]} = {keyframes[0][1]:.6g}" if keyframes else 'no keyframes'
         fields[f'Track {i+1}'] = (f"Object index {track['object_index']} · {track['kind']} {track['axis']} · "
