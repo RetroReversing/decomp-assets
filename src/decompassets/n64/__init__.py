@@ -38,6 +38,7 @@
 - gzip_meshes.py: geometry in paired gzip vertex and Fast3D display-list members.
 - blast_textures.py: textures packed with a demolition game's own codecs, listed in its texture table.
 - mainfs.py: image packs and model bitmaps in a party-game series' main filesystem (three packings).
+- mainfs_animation.py: bounded animation tracks and keyframes in that filesystem.
 - sno.py: sno unpacking and its texture sheets, read where a caller knows a stream's start and size.
 - reloc_files.py: textures and sprites in a table of relocatable files, some VPK0-packed (vpk0.py).
 - uv_models.py: local geometry from UVMD models.
@@ -177,6 +178,7 @@ def regions(image, *, context=None, **kwargs):
         lzss_archive_images,
         lzss_archive_models,
         mainfs,
+        mainfs_animation,
         mainfs_models,
         mio0_graphics,
         models,
@@ -300,7 +302,7 @@ def regions(image, *, context=None, **kwargs):
     sound_banks.extend(bk_audio.regions(image,**kwargs))
     pointer_banks = ptr_audio.regions(image,**kwargs)
     known=(textures.regions(image,**kwargs)+texture_packs.regions(image,**kwargs)+display_lists.regions(image,models=display_meshes,**kwargs)
-           +ffs.regions(image,**kwargs)+ffs_models.regions(image,**kwargs)+rare_models.regions(image,**kwargs)+rare_assets.regions(image,**kwargs)+uv_textures.regions(image,**kwargs)+blast_textures.regions(image,**kwargs)+reloc_files.regions(image,**kwargs)+mainfs.regions(image,**kwargs)+mainfs_models.regions(image,**kwargs)+fla2.regions(image,**kwargs)
+           +ffs.regions(image,**kwargs)+ffs_models.regions(image,**kwargs)+rare_models.regions(image,**kwargs)+rare_assets.regions(image,**kwargs)+uv_textures.regions(image,**kwargs)+blast_textures.regions(image,**kwargs)+reloc_files.regions(image,**kwargs)+mainfs.regions(image,**kwargs)+mainfs_models.regions(image,**kwargs)+mainfs_animation.regions(image,**kwargs)+fla2.regions(image,**kwargs)
            +sound_banks+rare_audio.regions(image,**kwargs)+paired_audio.regions(image,**kwargs)
            +pointer_banks+ptr_audio.sequences(image,**kwargs)+models.regions(image,**kwargs)
            +archived_models.regions(image,**kwargs)+rnx.regions(image,**kwargs)+dean_audio.regions(image,**kwargs)+dialogue.regions(image,**kwargs))
@@ -647,6 +649,7 @@ def preview(data, asset, selection):
         lzss_archive_images,
         lzss_archive_models,
         mainfs,
+        mainfs_animation,
         mainfs_models,
         mio0_graphics,
         models,
@@ -935,6 +938,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == level_bytecode.LAYOUT:return level_bytecode.preview(data,asset,selection)
     if asset.get('layout')=='fla2-texbank':return fla2.preview(data,asset,selection)
     if asset.get('layout')=='mainfs':return mainfs.preview(data,asset,selection)
+    if asset.get('layout')==mainfs_animation.LAYOUT:return mainfs_animation.preview(data,asset,selection)
     if asset.get('layout')==mainfs_models.LAYOUT:return mainfs_models.preview(data,asset,selection)
     if asset.get('layout')==offset_models.LAYOUT:return offset_models.preview(data,asset,selection)
     if asset.get('layout')==offset_textures.LAYOUT:return offset_textures.preview(data,asset,selection)
