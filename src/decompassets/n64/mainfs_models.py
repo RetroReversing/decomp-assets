@@ -12,8 +12,8 @@ from . import mainfs
 LAYOUT = 'mainfs-form-model'
 
 
-def _place(data, vertices, surfaces, face_surfaces):
-    """Place a complete, unambiguous basic object tree; leave other layouts local."""
+def _place(data, vertices, surfaces, face_surfaces, skeletons=()):
+    """Place a complete, unambiguous object and static skeleton tree."""
     if len(data) < 4:
         return None
     count = int.from_bytes(data[:2], 'big')
@@ -43,6 +43,11 @@ def _place(data, vertices, surfaces, face_surfaces):
             if start + length > len(face_surfaces):
                 return None
             faces, transform = range(start, start+length), body+5
+        elif kind == 0x10:
+            if body + 2 + 36 > end:
+                return None
+            children = [int.from_bytes(data[body:body+2], 'big')]
+            transform = body + 2
         else:
             # Other nodes may carry skeletons or other data. Unreachable ones
             # do not affect a completely proven basic tree.
@@ -56,15 +61,55 @@ def _place(data, vertices, surfaces, face_surfaces):
         pos = end
     if 0 not in nodes:
         return None
-    seen, face_ids, meshes = set(), set(), []
-    pending = [(0, ())]
-    while pending:
-        identity, parents = pending.pop()
-        if identity in seen or identity not in nodes:
+    skls = {}
+    for chunk in skeletons:
+        if len(chunk) < 3:
             return None
-        seen.add(identity)
+        identity, n = struct.unpack_from('>HB', chunk)
+        if identity in skls or not n or 3 + n*56 > len(chunk):
+            return None
+        entries = []
+        for index in range(n):
+            at = 3 + index*56
+            obj = int.from_bytes(chunk[at+1:at+3], 'big')
+            transform = struct.unpack_from('>9f', chunk, at+3)
+            sibling = int.from_bytes(chunk[at+0x33:at+0x35], 'big')
+            parent = int.from_bytes(chunk[at+0x35:at+0x37], 'big')
+            if not all(math.isfinite(x) and abs(x) <= 1e6 for x in transform):
+                return None
+            entries.append((obj, transform, sibling, parent))
+        skls[identity] = entries
+    seen, face_ids, meshes = set(), set(), []
+    pending = [(('obj', 0), ())]
+    while pending:
+        key, parents = pending.pop()
+        if key in seen or len(parents) >= 128:
+            return None
+        seen.add(key)
+        if key[0] == 'skl':
+            _, identity, index = key
+            entries = skls.get(identity)
+            if entries is None or index >= len(entries):
+                return None
+            obj, values, _, parent = entries[index]
+            chain = (values,) + parents
+            pending.append((('obj', obj), chain))
+            if parent:
+                child = index + 1
+                while True:
+                    if child >= len(entries):
+                        return None
+                    pending.append((('skl', identity, child), chain))
+                    sibling = entries[child][2]
+                    if not sibling:
+                        break
+                    child += sibling
+            continue
+        identity = key[1]
+        if identity not in nodes:
+            return None
         kind, children, faces, values = nodes[identity]
-        if kind not in (0x3d, 0x3a) or len(parents) >= 128:
+        if kind not in (0x3d, 0x3a, 0x10):
             return None
         chain = (values,) + parents
         if faces is not None:
@@ -72,7 +117,10 @@ def _place(data, vertices, surfaces, face_surfaces):
                 return None
             face_ids.update(faces)
             meshes.append((faces, chain))
-        pending.extend((child, chain) for child in children)
+        if kind == 0x10:
+            pending.append((('skl', children[0], 0), chain))
+        else:
+            pending.extend((('obj', child), chain) for child in children)
     if face_ids != set(range(len(face_surfaces))):
         return None
     placed_vertices, placed_surfaces = [], []
@@ -120,7 +168,7 @@ def geometry(data, *, texture_indices=None, place=False, placement_info=None):
     """Decode a complete vertex/face pair, rejecting unsupported face types."""
     if data[:4] != b'FORM':
         return None
-    chunks, ambiguous = {}, set()
+    chunks, ambiguous, skeletons = {}, set(), []
     at = 8
     while at + 8 <= len(data):
         tag = data[at:at+4]
@@ -135,6 +183,8 @@ def geometry(data, *, texture_indices=None, place=False, placement_info=None):
         at += 4
         if at + length > len(data):
             return None
+        if tag == b'SKL1':
+            skeletons.append(data[at:at+length])
         if tag in (b'VTX1', b'FAC1', b'COL1', b'MAT1', b'OBJ1'):
             if tag in chunks:
                 if tag in (b'VTX1', b'FAC1'):
@@ -183,9 +233,9 @@ def geometry(data, *, texture_indices=None, place=False, placement_info=None):
         face_surfaces.append((face_start, len(surfaces)))
         pos += 12*number + 5
     if place and b'OBJ1' not in ambiguous and (obj := chunks.get(b'OBJ1')):
-        if placed := _place(obj, vertices, surfaces, face_surfaces):
+        if placed := _place(obj, vertices, surfaces, face_surfaces, skeletons):
             if placement_info is not None:
-                placement_info.append('basic hierarchy')
+                placement_info.append('static hierarchy')
             return placed
     return vertices, surfaces
 
@@ -313,6 +363,6 @@ def preview(image, asset, selection):
                 points=sorted({i for s in surfaces for i in s['indices']}), surfaces=surfaces, materials=materials,
                 details=dict(format='FORM geometry', vertices=len(vertices), triangles=len(surfaces),
                              placement=placement[0] if placement else 'local geometry'),
-                note='Geometry with available colors and textures; basic object transforms are applied when complete. '
-                     'Skeletal transforms and animation are separate.',
+                note='Geometry with available colors and textures; complete object and static skeleton transforms '
+                     'are applied when validated. Animation is separate.',
                 settings=asset['preview_settings'])

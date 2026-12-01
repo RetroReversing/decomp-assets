@@ -58,6 +58,40 @@ def test_incomplete_or_ambiguous_object_tree_keeps_local_geometry():
     assert mainfs_models._place(objects[:-1], vertices, surfaces, [(0, 1)]) is None
 
 
+def test_static_skeleton_places_child_meshes_and_rejects_broken_links():
+    def transform(x):
+        return struct.pack('>9f', x, 0, 0, 0, 0, 0, 1, 1, 1)
+
+    def obj(kind, identity, payload):
+        body = struct.pack('>BH', kind, identity) + payload
+        return struct.pack('>H', len(body)) + body
+
+    objects = struct.pack('>HH', 3, 0)
+    objects += obj(0x10, 0, struct.pack('>H', 9) + transform(10))
+    objects += obj(0x3a, 1, struct.pack('>BHH', 0, 0, 1) + transform(0))
+    objects += obj(0x3a, 2, struct.pack('>BHH', 0, 1, 1) + transform(0))
+
+    def joint(identity, x, parent):
+        entry = bytearray(56)
+        struct.pack_into('>H', entry, 1, identity)
+        entry[3:39] = transform(x)
+        struct.pack_into('>H', entry, 0x35, parent)
+        return entry
+
+    skeleton = struct.pack('>HB', 9, 2) + joint(1, 2, 1) + joint(2, 3, 0)
+    vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    surfaces = [dict(indices=[0, 1, 2]), dict(indices=[0, 1, 2])]
+    placed, out = mainfs_models._place(objects, vertices, surfaces, [(0, 1), (1, 2)], [skeleton])
+    assert len(out) == 2
+    assert sorted(placed[s['indices'][0]][0] for s in out) == [12, 15]
+    assert mainfs_models._place(objects, vertices, surfaces, [(0, 1), (1, 2)], []) is None
+    assert mainfs_models._place(objects, vertices, surfaces, [(0, 1), (1, 2)], [skeleton[:-1]]) is None
+    assert mainfs_models._place(objects, vertices, surfaces, [(0, 1), (1, 2)], [skeleton, skeleton]) is None
+    bad_sibling = bytearray(skeleton)
+    struct.pack_into('>H', bad_sibling, 3 + 56 + 0x33, 2)
+    assert mainfs_models._place(objects, vertices, surfaces, [(0, 1), (1, 2)], [bad_sibling]) is None
+
+
 def colored_model(mode, *, invalid_table=False, duplicate_colors=False):
     vertices = struct.pack('>HHf', 4, 0, 0.5)
     vertices += b''.join(struct.pack('>hhhbbb', *xyz, 0, 0, 127)
