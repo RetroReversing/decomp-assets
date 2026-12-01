@@ -92,10 +92,10 @@ def palette(data):
                     for i in range(24, 1048, 4))
 
 
-def regions(image, snapshots, *, check=lambda: None):
+def regions(image, snapshots, *, check=lambda: None, require_capture=True):
     """Require a full decoded frame uniquely present in captured memory."""
     snapshots = list(snapshots)
-    if not snapshots:
+    if require_capture and not snapshots:
         return []
     result = []
     for base, files in directories(image, check):
@@ -107,7 +107,10 @@ def regions(image, snapshots, *, check=lambda: None):
             if end <= offset or end-offset > _MAX_OUTPUT:
                 continue
             raw = unpack(image[base+offset:base+end], size)
-            if raw is None or not any((at := ram.find(raw)) >= 0 and ram.find(raw, at+1) < 0 for ram in snapshots):
+            if raw is None:
+                continue
+            captured = any((at := ram.find(raw)) >= 0 and ram.find(raw, at+1) < 0 for ram in snapshots)
+            if require_capture and not captured:
                 continue
             stem = name[:-4].lower()
             matches = [(other, extent) for other, typ, extent, length in files
@@ -120,12 +123,14 @@ def regions(image, snapshots, *, check=lambda: None):
                 continue
             start, packed = base+offset, end-offset
             result.append(dict(offset=start, size=packed, kind='image', layout=LAYOUT,
-                               label='Captured indexed resource image', confidence='inferred', width=320, height=240,
+                               label='Captured indexed resource image' if captured else 'Indexed resource image',
+                               confidence='inferred', width=320, height=240,
                                palette_offset=palette_start, palette_size=1052,
                                digest=hashlib.sha256(image[start:start+packed]).hexdigest(),
                                palette_digest=hashlib.sha256(paldata).hexdigest(),
                                preview_settings=dict(source='rom', format='auto', offset=start, width=320, height=240),
-                               reason='The complete decoded image occurs uniquely in captured RAM. Dimensions and the paired directory palette are inferred.'))
+                               reason=('The complete decoded image occurs uniquely in captured RAM. Dimensions and the paired directory palette are inferred.'
+                                       if captured else 'The complete indexed resource and same-named palette are valid. Dimensions are inferred from the decoded size.')))
     return result
 
 
