@@ -298,9 +298,10 @@ def render_sequence(image, asset, index, bank, base, *, book_image=None, start_s
     if score is None:
         raise formats.AssetError('The compact MIDI sequence changed. Rescan ROM Explorer.')
     division, events = score
+    bank_id = row.get('bank', 0)
     pcm, stats = compact_midi_render.render(image, base, division, events,
-                                            note_voices(events, bank['programs'],
-                                                        instrument_count=bank['instrument_counts'][0]),
+                                            note_voices(events, bank['programs'], bank_id,
+                                                        instrument_count=bank['instrument_counts'][bank_id]),
                                             book_image=book_image, start_seconds=start_seconds)
     payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2,
                                               rate=compact_midi_render.RATE, length=len(pcm)))

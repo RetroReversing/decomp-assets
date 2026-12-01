@@ -180,6 +180,7 @@ def regions(image, *, context=None, **kwargs):
         mainfs,
         mainfs_animation,
         mainfs_models,
+        mbf0,
         mio0_graphics,
         models,
         mort_streams,
@@ -531,6 +532,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(uso_models.regions(image,**kwargs))
     known.extend(uv_models.regions(image,**kwargs))
     known.extend(uv_sequences.regions(image,sound_banks=sound_banks,**kwargs))
+    known.extend(mbf0.regions(image,**kwargs))
     known.extend(parallel_midi.regions(image, **kwargs))
     known.extend(lz_standard_midi.regions(image,sound_banks=sound_banks,**kwargs))
     known.extend(named_record_midi.regions(image,sound_banks=sound_banks,**kwargs))
@@ -651,6 +653,7 @@ def preview(data, asset, selection):
         mainfs,
         mainfs_animation,
         mainfs_models,
+        mbf0,
         mio0_graphics,
         models,
         mort_streams,
@@ -1010,6 +1013,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == gzip_meshes.LAYOUT:return gzip_meshes.preview(data,asset,selection)
     if asset.get('layout')=='blast':return blast_textures.preview(data,asset,selection)
     if asset.get('layout')=='uv-sequence-directory':return uv_sequences.preview(data,asset,selection)
+    if asset.get('layout')==mbf0.LAYOUT:return mbf0.preview(data,asset,selection)
     if asset.get('layout')==parallel_midi.LAYOUT:return parallel_midi.preview(data,asset,selection)
     if asset.get('layout')==lz_standard_midi.LAYOUT:return lz_standard_midi.preview(data,asset,selection)
     if asset.get('layout')=='f3dex-mesh':return display_meshes.preview(data,asset,selection)
