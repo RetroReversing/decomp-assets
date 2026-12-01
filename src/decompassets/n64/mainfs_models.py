@@ -12,7 +12,7 @@ from . import mainfs
 LAYOUT = 'mainfs-form-model'
 
 
-def _place(data, vertices, surfaces, face_surfaces, skeletons=()):
+def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_info=None):
     """Place a complete, unambiguous object and static skeleton tree."""
     if len(data) < 4:
         return None
@@ -79,7 +79,7 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=()):
                 return None
             entries.append((obj, transform, sibling, parent))
         skls[identity] = entries
-    seen, face_ids, meshes = set(), set(), []
+    seen, face_ids, meshes, omitted = set(), set(), [], False
     pending = [(('obj', 0), ())]
     while pending:
         key, parents = pending.pop()
@@ -109,6 +109,11 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=()):
         if identity not in nodes:
             return None
         kind, children, faces, values = nodes[identity]
+        if kind in (0x3e, 0x61):
+            # The reference viewer skips these non-mesh object types; their
+            # purpose remains unknown, so label the result as partial.
+            omitted = True
+            continue
         if kind not in (0x3d, 0x3a, 0x10):
             return None
         chain = (values,) + parents
@@ -146,6 +151,8 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=()):
                         placed_vertices.append([x, y, z])
                     mapped.append(indices[index])
                 placed_surfaces.append({**surface, 'indices': mapped})
+    if placed_surfaces and partial_info is not None:
+        partial_info.append(omitted)
     return (placed_vertices, placed_surfaces) if placed_surfaces else None
 
 
@@ -233,9 +240,10 @@ def geometry(data, *, texture_indices=None, place=False, placement_info=None):
         face_surfaces.append((face_start, len(surfaces)))
         pos += 12*number + 5
     if place and b'OBJ1' not in ambiguous and (obj := chunks.get(b'OBJ1')):
-        if placed := _place(obj, vertices, surfaces, face_surfaces, skeletons):
+        partial = []
+        if placed := _place(obj, vertices, surfaces, face_surfaces, skeletons, partial_info=partial):
             if placement_info is not None:
-                placement_info.append('static hierarchy')
+                placement_info.append('partial static hierarchy' if partial[0] else 'static hierarchy')
             return placed
     return vertices, surfaces
 
@@ -363,6 +371,6 @@ def preview(image, asset, selection):
                 points=sorted({i for s in surfaces for i in s['indices']}), surfaces=surfaces, materials=materials,
                 details=dict(format='FORM geometry', vertices=len(vertices), triangles=len(surfaces),
                              placement=placement[0] if placement else 'local geometry'),
-                note='Geometry with available colors and textures; complete object and static skeleton transforms '
-                     'are applied when validated. Animation is separate.',
+                note='Geometry with available colors and textures. Partial hierarchies omit unsupported objects; '
+                     'animation is separate.',
                 settings=asset['preview_settings'])

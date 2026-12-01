@@ -92,6 +92,21 @@ def test_static_skeleton_places_child_meshes_and_rejects_broken_links():
     assert mainfs_models._place(objects, vertices, surfaces, [(0, 1), (1, 2)], [bad_sibling]) is None
 
 
+def test_unrecognized_non_mesh_objects_are_labeled_partial():
+    frame = struct.pack('>9f', 2, 0, 0, 0, 0, 0, 1, 1, 1)
+    root = b'\x3d' + struct.pack('>H', 0) + struct.pack('>HHH', 2, 1, 2) + frame
+    mesh = b'\x3a' + struct.pack('>H', 1) + struct.pack('>BHH', 0, 0, 1) + frame
+    unknown = b'\x61' + struct.pack('>H', 2) + frame
+    objects = struct.pack('>HH', 3, 0) + b''.join(struct.pack('>H', len(x)) + x for x in (root, mesh, unknown))
+    vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    surfaces = [dict(indices=[0, 1, 2])]
+    partial = []
+    placed = mainfs_models._place(objects, vertices, surfaces, [(0, 1)], partial_info=partial)
+    assert placed is not None and partial == [True]
+    assert placed[0][0] == [4, 0, 0]
+    assert mainfs_models._place(objects, vertices, surfaces, [(0, 1), (0, 1)]) is None
+
+
 def colored_model(mode, *, invalid_table=False, duplicate_colors=False):
     vertices = struct.pack('>HHf', 4, 0, 0.5)
     vertices += b''.join(struct.pack('>hhhbbb', *xyz, 0, 0, 127)
