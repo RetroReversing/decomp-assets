@@ -53,3 +53,22 @@ def test_invalid_input_and_unobserved_frames_are_rejected():
     changed = bytearray(image)
     struct.pack_into('>I', changed, 0, 5000)
     assert not list(images.directories(bytes(changed)))
+
+
+def test_complete_directory_image_and_palette_can_be_previewed_without_a_capture():
+    image, _ = fixture()
+    asset, = images.regions(image, [], require_capture=False)
+    assert asset['confidence'] == 'inferred' and 'Dimensions are inferred' in asset['reason']
+    assert images.preview(image, asset, {})['details']['width'] == 320
+    assert not images.regions(image[:-20], [], require_capture=False)
+    changed = bytearray(image)
+    changed[4+28+len('screen.')] = ord('x')  # The palette name no longer matches the image.
+    assert not images.regions(bytes(changed), [], require_capture=False)
+
+
+def test_general_n64_scan_exposes_directory_image_without_runtime_capture():
+    from decompassets import n64
+
+    image, _ = fixture()
+    assets = n64.regions(image)
+    assert any(a.get('layout') == images.LAYOUT for a in assets)

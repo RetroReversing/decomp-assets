@@ -304,7 +304,8 @@ def regions(image, *, context=None, **kwargs):
            +sound_banks+rare_audio.regions(image,**kwargs)+paired_audio.regions(image,**kwargs)
            +pointer_banks+ptr_audio.sequences(image,**kwargs)+models.regions(image,**kwargs)
            +archived_models.regions(image,**kwargs)+rnx.regions(image,**kwargs)+dean_audio.regions(image,**kwargs)+dialogue.regions(image,**kwargs))
-    from . import indexed_bitstream_models, indexed_lzw_models
+    from . import indexed_bitstream_images, indexed_bitstream_models, indexed_lzw_models
+    known.extend(indexed_bitstream_images.regions(image, [], check=kwargs.get('check', lambda: None), require_capture=False))
     known.extend(indexed_bitstream_models.regions(image, **kwargs))
     known.extend(indexed_lzw_models.regions(image, **kwargs))
     known.extend(indexed_deflate_models.regions(image, **kwargs))
