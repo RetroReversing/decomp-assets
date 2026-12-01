@@ -38,14 +38,16 @@ def _observed(ram, commands):
             palette = None
             if (group[1] == (0xe8000000, 0) and group[2][0] == 0xf5000100
                     and group[3] == (0xe6000000, 0) and group[4][0] >> 24 == 0xf0
-                    and ((group[4][1] >> 14) & 1023)+1 == 256 and group[5] == (0xe7000000, 0)):
+                    and ((group[4][1] >> 14) & 1023)+1 == 256
+                    and group[2][1] >> 24 == group[4][1] >> 24 and group[5] == (0xe7000000, 0)):
                 pointer = source[1] & 0x1fffffff
                 palette = bytes(ram[pointer:pointer+512]) if pointer+512 <= len(ram) else None
                 valid_tlut_at = i+4
             continue
         if ((source[0] >> 21 & 7, source[0] >> 19 & 3) != (2, 2) or palette is None
                 or len(set(struct.iter_unpack('>H', palette))) < 4
-                or group[1][0] >> 24 != 0xf5 or group[2] != (0xe6000000, 0)
+                or group[1][0] >> 24 != 0xf5 or (group[1][0] >> 21 & 7, group[1][0] >> 19 & 3) != (2, 2)
+                or group[2] != (0xe6000000, 0) or group[1][1] >> 24 != group[3][1] >> 24
                 or group[3][0] >> 24 != 0xf3 or group[4] != (0xe7000000, 0)
                 or group[5][0] >> 24 != 0xf5 or (group[5][0] >> 21 & 7, group[5][0] >> 19 & 3) != (2, 1)
                 or group[6][0] != 0xf2000000 or group[6][1] & 0x003003

@@ -35,6 +35,12 @@ def test_observation_requires_matching_palette_tile_and_bounds():
     invalid = list(tile)
     invalid[3] = (0xf3000000, 0x0700f000)
     assert not list(texture._observed(ram, _pack(palette+invalid)))
+    wrong_tile = list(tile)
+    wrong_tile[3] = (0xf3000000, 0x0601f000)
+    assert not list(texture._observed(ram, _pack(palette+wrong_tile)))
+    wrong_palette = list(palette)
+    wrong_palette[4] = (0xf0000000, 0x063fc000)
+    assert not list(texture._observed(ram, _pack(wrong_palette+tile)))
 
 
 def test_preview_requires_unique_exact_pixels_and_unchanged_resource(monkeypatch):
