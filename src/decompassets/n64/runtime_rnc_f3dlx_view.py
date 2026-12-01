@@ -41,17 +41,20 @@ def _point(vertex, matrix):
     return tuple(x*matrix[i]+y*matrix[4+i]+z*matrix[8+i]+matrix[12+i] for i in range(3))
 
 
-def _draw_materials(ram, trace):
-    """Collect fully resolved CI4 tiles with reproducible sampler settings."""
+def _draw_materials(ram, trace, *, formats_allowed=('ci4',)):
+    """Collect fully resolved indexed tiles with reproducible sampler settings."""
     result, cache, total = {}, {}, 0
     for item in display_lists._textures(trace, dict(start=0, end=len(trace)-8), draws_only=True):
         width, height = item['width'], item['height']
         address, size, palette = item['address'], item['bytes'], item.get('palette_address', -1)
-        if (item['fmt'] != 'ci4' or item.get('swapped') or item.get('palette_entries') != 16
+        entries = 16 if item['fmt'] == 'ci4' else 256 if item['fmt'] == 'ci8' else 0
+        palette_size = entries * 2
+        if (item['fmt'] not in formats_allowed or not entries or item.get('swapped') or item.get('palette_entries') != entries
                 or item.get('palette_space') != 128 or item['space'] != 128
-                or not 0 <= address <= len(ram)-size or not 0 <= palette <= len(ram)-32
+                or not 0 <= address <= len(ram)-size or not 0 <= palette <= len(ram)-palette_size
                 or not 1 <= width <= 1024 or not 1 <= height <= 1024
-                or size != (width+1)//2*height or width & (width-1) or height & (height-1)
+                or size != ((width+1)//2 if entries == 16 else width)*height
+                or width & (width-1) or height & (height-1)
                 or item['shift_s'] or item['shift_t']):
             continue
         def wrap(mode, mask, extent):
@@ -66,10 +69,10 @@ def _draw_materials(ram, trace):
             continue  # The shared model viewer has one wrap mode for both axes.
         identity = address, size, palette, width, height, item['palette_format'], s
         if identity not in cache:
-            total += size+32
+            total += size+palette_size
             if len(cache) >= _MAX_RESOURCES or total > _MAX_RESOURCE:
                 return {}  # Leave geometry visible when the material capture exceeds its budget.
-            cache[identity] = (bytes(ram[address:address+size]), bytes(ram[palette:palette+32]), width, height,
+            cache[identity] = (bytes(ram[address:address+size]), bytes(ram[palette:palette+palette_size]), width, height,
                                item['palette_format'], s)
         key = cache[identity]
         at = item['draw_at']
@@ -80,7 +83,7 @@ def _draw_materials(ram, trace):
     return result
 
 
-def observations(snapshots, *, check=lambda: None, include_materials=False, include_single=False):
+def observations(snapshots, *, check=lambda: None, include_materials=False, include_single=False, material_formats=None):
     """Capture mixed-matrix groups and optionally single-matrix textured groups."""
     groups, singles, total_faces, single_faces = [], [], 0, 0
 
@@ -103,7 +106,8 @@ def observations(snapshots, *, check=lambda: None, include_materials=False, incl
             trace = runtime_task_textures._trace_f3dex1(ram, info[0], check, resolve_vertices=True)
             if not trace:
                 continue
-            tiles = _draw_materials(ram, trace) if include_materials else {}
+            tiles = (_draw_materials(ram, trace, formats_allowed=material_formats) if material_formats
+                     else _draw_materials(ram, trace)) if include_materials else {}
             segments, matrices, cache, faces = [None]*16, [None], {}, []
             texture_scale, texture_generation, lighting, fog = None, None, None, None
             valid = True
