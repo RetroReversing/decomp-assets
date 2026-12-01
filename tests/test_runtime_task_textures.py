@@ -90,3 +90,51 @@ def test_f3dex1_can_resolve_vertices_without_changing_texture_traces():
     struct.pack_into('>I', ram, 0x1014, 0x09000040)
     unknown = runtime_task_textures._trace_f3dex1(ram, 0x1000, lambda: None, resolve_vertices=True)
     assert struct.unpack_from('>I', unknown, 20)[0] == 0xff000000
+
+
+def test_complete_segmented_task_maps_texture_and_palette_to_cartridge():
+    from decompassets.n64 import runtime_textures
+
+    ram = fixture()
+    pixels = bytes(ram[0x2000:0x2800])
+    palette = bytes(ram[0x3000:0x3020])
+    image = b'header'*16 + pixels + b'padding' + palette
+    result = runtime_textures._task_regions(image, [bytes(ram)], lambda: None)
+    assert len(result) == 1
+    asset = result[0]
+    assert (asset['offset'], asset['format'], asset['width'], asset['height']) == (96, 'ci4', 64, 64)
+    assert asset['palette'] == palette.hex()
+    assert runtime_textures.preview(image, asset, {})['media'] == 'image'
+    assert not runtime_textures._task_regions(image + pixels, [bytes(ram)], lambda: None)
+    assert not runtime_textures._task_regions(image.replace(palette, bytes(32)), [bytes(ram)], lambda: None)
+
+
+def test_task_texture_rejects_missing_palette_swapped_or_inconsistent_load(monkeypatch):
+    from decompassets.n64 import runtime_textures
+
+    pixels = bytes(range(256))*8
+    palette = bytes(range(32))
+    item = dict(fmt='ci4', width=64, height=64, palette_format='rgba5551-be', swapped=False)
+    image = b'header' + pixels + palette
+    observations = [(pixels, palette, item)]
+    monkeypatch.setattr(runtime_task_textures, 'observations', lambda snapshots, check: observations)
+    assert len(runtime_textures._task_regions(image, [], lambda: None)) == 1
+    observations[:] = [(pixels, None, item)]
+    assert not runtime_textures._task_regions(image, [], lambda: None)
+    observations[:] = [(pixels, palette, dict(item, swapped=True))]
+    assert not runtime_textures._task_regions(image, [], lambda: None)
+    observations[:] = [(pixels, palette, dict(item, width=32))]
+    assert not runtime_textures._task_regions(image, [], lambda: None)
+
+
+def test_task_texture_supports_ci8_with_a_complete_observed_palette(monkeypatch):
+    from decompassets.n64 import runtime_textures
+
+    pixels = bytes(range(256))*4
+    palette = bytes(range(256))*2
+    item = dict(fmt='ci8', width=32, height=32, palette_format='ia16', swapped=False)
+    image = b'header' + pixels + b'pad' + palette
+    monkeypatch.setattr(runtime_task_textures, 'observations', lambda snapshots, check: [(pixels, palette, item)])
+    asset, = runtime_textures._task_regions(image, [], lambda: None)
+    assert asset['palette_format'] == 'ia16'
+    assert runtime_textures.preview(image, asset, {})['media'] == 'image'

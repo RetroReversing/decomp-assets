@@ -46,14 +46,46 @@ def _indexed_palette(image, ram, start, texture, offset, kind, palette_index):
     return None
 
 
+def _task_regions(image, snapshots, check):
+    """Map texture and palette loads from complete tasks to original cartridge bytes."""
+    from . import runtime_task_textures
+
+    found = {}
+    seen = set()
+    for pixels, palette, item in runtime_task_textures.observations(snapshots, check=check):
+        check()
+        fmt = item['fmt']
+        width, height = item['width'], item['height']
+        if (fmt not in ('ci4', 'ci8') or item.get('swapped') or not palette
+                or len(palette) != (32 if fmt == 'ci4' else 512)
+                or item.get('palette_format') not in ('rgba5551-be', 'ia16')
+                or not 128 <= len(pixels) <= 65536 or len(set(pixels)) < 4
+                or ((width * (4 if fmt == 'ci4' else 8) + 7) // 8) * height != len(pixels)):
+            continue
+        identity = pixels, palette, fmt, width, height, item['palette_format']
+        if identity in seen:
+            continue
+        seen.add(identity)
+        offset = image.find(pixels)
+        if offset < 0 or image.find(pixels, offset + 1) >= 0 or image.find(palette) < 0:
+            continue
+        asset = dict(offset=offset, size=len(pixels), kind='image', layout=LAYOUT, confidence='validated',
+                     label=f'{fmt.upper()} {width}×{height} · runtime texture', width=width, height=height,
+                     format=fmt, palette=palette.hex(), palette_format=item['palette_format'],
+                     preview_settings=dict(source='rom', format='auto', offset=offset),
+                     reason='A complete runtime graphics task identifies the texture and palette; the pixels uniquely match the ROM and the palette also occurs in it.')
+        found[identity] = asset
+    return list(found.values())
+
+
 def regions(image, snapshots, *, check=lambda: None):
     """Map complete, unambiguous RAM texture loads back to unchanged cartridge bytes.
 
     Snapshots are big-endian RDRAM. A full load sequence supplies the tile
     format, pitch and dimensions; only direct, uniquely matching ROM bytes are
     reported. Indexed textures additionally require an adjacent, directly
-    loaded RGBA palette proven against the captured RAM and the ROM. Segmented
-    pointers and other runtime-generated data need additional evidence.
+    loaded palette proven against captured RAM and the ROM. Complete submitted
+    tasks also support segmented pointers; generated data needs further evidence.
     """
     snapshots = list(snapshots)
     found = {}
@@ -114,7 +146,7 @@ def regions(image, snapshots, *, check=lambda: None):
                     asset['reason'] += ' The captured TLUT colours also occur in the cartridge; their source offset may be ambiguous.'
             found[key] = asset
     from . import runtime_full_tiled, runtime_tiled_textures
-    return (list(found.values()) + runtime_tiled_textures.regions(image, snapshots, check=check)
+    return (list(found.values()) + _task_regions(image, snapshots, check) + runtime_tiled_textures.regions(image, snapshots, check=check)
             + runtime_tiled_textures.ci4_regions(image, snapshots, check=check)
             + runtime_full_tiled.regions(image, snapshots, check=check))
 
