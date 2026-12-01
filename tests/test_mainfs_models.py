@@ -2,10 +2,14 @@
 import base64
 import struct
 
+import pytest
+
 from decompassets import n64
-from decompassets.n64 import mainfs_models
+from decompassets.formats import AssetError
+from decompassets.n64 import mainfs, mainfs_models
 
 from .test_mainfs import GREEN, RED, filesystem, form, lz
+from .test_mainfs_animation import animation
 from .test_rom_assets import pixels
 
 
@@ -45,6 +49,38 @@ def test_basic_object_hierarchy_places_geometry_in_parent_space():
     assert abs(placed[0][0]-10) < 1e-6 and abs(placed[0][1]-22) < 1e-6
     assert abs(placed[1][0]-10) < 1e-6 and abs(placed[1][1]-42) < 1e-6
     assert len(surfaces) == 2
+
+
+def test_selected_animation_generates_bounded_model_frames():
+    frame = struct.pack('>9f', 10, 0, 0, 0, 0, 0, 1, 1, 1)
+    identity = struct.pack('>9f', 0, 0, 0, 0, 0, 0, 1, 1, 1)
+    root = b'\x3d' + struct.pack('>H', 0) + struct.pack('>HH', 1, 1) + frame
+    mesh = b'\x3a' + struct.pack('>H', 1) + struct.pack('>BHH', 0, 0, 1) + identity
+    objects = struct.pack('>HH', 2, 0) + b''.join(struct.pack('>H', len(x)) + x for x in (root, mesh))
+    raw = model() + b'OBJ1' + struct.pack('>I', len(objects)) + objects + bytes(len(objects) & 1)
+    anim = bytearray(animation())
+    anim[55] = 0  # the first group node
+    image = bytes(0x40) + filesystem([[(1, raw, lz(raw)), (1, anim, lz(anim))], []]) + bytes(8)
+    asset = next(a for a in mainfs_models.regions(image) if a['layout'] == mainfs_models.LAYOUT)
+    offset = mainfs.files(image, asset['root'])[1][2]
+    result = mainfs_models.preview(image, asset, {'animation': offset})
+    assert result['animation']['frames'] == 60
+    assert result['animation']['vertex_frames'][0][0] == [1.5, 0, 0]
+    assert result['animation']['vertex_frames'][-1][0] == [1.5, 0, 0]
+    with pytest.raises(AssetError, match='animation file'):
+        mainfs_models.preview(image, asset, {'animation': offset + 1})
+    anim[55] = 9
+    with pytest.raises(AssetError, match='do not match'):
+        image = bytes(0x40) + filesystem([[(1, raw, lz(raw)), (1, anim, lz(anim))], []]) + bytes(8)
+        mainfs_models.preview(image, asset, {'animation': offset})
+
+
+def test_animation_interpolates_tracks_and_rejects_duplicates():
+    track = dict(kind='Translation', axis='X', object_index=0, keyframes=[(0, 2, 0, 0), (10, 12, 0, 0)])
+    assert mainfs_models._animation_overrides([track], 5) == {0: {0: 7}}
+    assert mainfs_models._animation_overrides([track], 20) == {0: {0: 12}}
+    with pytest.raises(AssetError, match='duplicate'):
+        mainfs_models._animation_overrides([track, track], 5)
 
 
 def test_repeated_mesh_references_are_instances_and_cycles_are_rejected():
