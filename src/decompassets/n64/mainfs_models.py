@@ -79,13 +79,14 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_inf
                 return None
             entries.append((obj, transform, sibling, parent))
         skls[identity] = entries
-    seen, face_ids, meshes, omitted = set(), set(), [], False
-    pending = [(('obj', 0), ())]
+    face_owners, meshes, omitted, visits, expanded = {}, [], False, 0, 0
+    pending = [(('obj', 0), (), frozenset())]
     while pending:
-        key, parents = pending.pop()
-        if key in seen or len(parents) >= 128:
+        key, parents, ancestors = pending.pop()
+        visits += 1
+        if key in ancestors or len(parents) >= 128 or visits > 65536:
             return None
-        seen.add(key)
+        ancestors = ancestors | {key}
         if key[0] == 'skl':
             _, identity, index = key
             entries = skls.get(identity)
@@ -93,13 +94,13 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_inf
                 return None
             obj, values, _, parent = entries[index]
             chain = (values,) + parents
-            pending.append((('obj', obj), chain))
+            pending.append((('obj', obj), chain, ancestors))
             if parent:
                 child = index + 1
                 while True:
-                    if child >= len(entries):
+                    if child >= len(entries) or len(pending) >= 65536:
                         return None
-                    pending.append((('skl', identity, child), chain))
+                    pending.append((('skl', identity, child), chain, ancestors))
                     sibling = entries[child][2]
                     if not sibling:
                         break
@@ -118,15 +119,22 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_inf
             return None
         chain = (values,) + parents
         if faces is not None:
-            if face_ids.intersection(faces):
-                return None
-            face_ids.update(faces)
+            for face in faces:
+                if face in face_owners and face_owners[face] != identity:
+                    return None
+                face_owners[face] = identity
+                lo, hi = face_surfaces[face]
+                expanded += hi - lo
+                if expanded > 131072:
+                    return None
             meshes.append((faces, chain))
         if kind == 0x10:
-            pending.append((('skl', children[0], 0), chain))
+            pending.append((('skl', children[0], 0), chain, ancestors))
         else:
-            pending.extend((('obj', child), chain) for child in children)
-    if face_ids != set(range(len(face_surfaces))):
+            if len(pending) + len(children) > 65536:
+                return None
+            pending.extend((('obj', child), chain, ancestors) for child in children)
+    if set(face_owners) != set(range(len(face_surfaces))):
         return None
     placed_vertices, placed_surfaces = [], []
     for faces, chain in meshes:
@@ -334,7 +342,7 @@ def regions(image, *, check=lambda: None, **kwargs):
         try:
             if mainfs.unpack(image, at, mainfs.PEEK)[:4] != b'FORM':
                 continue
-            parsed = geometry(mainfs.unpack(image, at))
+            parsed = geometry(mainfs.unpack(image, at), place=True)
         except (formats.AssetError, struct.error):
             continue
         if not parsed:
