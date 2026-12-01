@@ -1,0 +1,77 @@
+"""Captured materials require checked geometry, pixels and palettes."""
+import struct
+
+import pytest
+
+from decompassets import formats
+from decompassets.n64 import runtime_paired_ci8_view as paired
+from decompassets.n64 import runtime_rnc_f3dlx_view as view
+
+
+def test_ci8_material_capture_checks_palette_and_sampler(monkeypatch):
+    ram = bytes(range(256))*5
+    row = dict(fmt='ci8', width=8, height=8, bytes=64, address=128, space=128,
+               palette_space=128, palette_address=256, palette_entries=256, palette_format='rgba5551-be',
+               swapped=False, shift_s=0, shift_t=0, wrap_s=2, wrap_t=2, mask_s=3, mask_t=3, draw_at=80)
+    monkeypatch.setattr(view.display_lists, '_textures', lambda *a, **k: [row])
+    assert not view._draw_materials(ram, bytes(100))  # Existing CI4 callers keep their original scope.
+    tile, = view._draw_materials(ram, bytes(100), formats_allowed=('ci8',)).values()
+    assert len(tile[0]) == 64 and len(tile[1]) == 512
+    for change in ({'palette_entries': 16}, {'palette_address': len(ram)-511}, {'shift_s': 1},
+                   {'wrap_s': 0, 'wrap_t': 2, 'mask_s': 3}):
+        monkeypatch.setattr(view.display_lists, '_textures', lambda *a, change=change, **k: [dict(row, **change)])
+        assert not view._draw_materials(ram, bytes(100), formats_allowed=('ci8',))
+
+
+def fixture(monkeypatch):
+    points = [struct.pack('>hhhHhhBBBB', *p, 0, 32, 64, 255, 128, 64, 255)
+              for p in ((0, 0, 0), (10, 0, 0), (0, 10, 0), (0, 0, 10))]
+    matrix = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1)
+    vertices = [(p, matrix, (32768, 32768), False, True) for p in points]
+    pixels = bytes(range(64))
+    palette = b''.join(struct.pack('>H', (i << 8) | 1) for i in range(256))
+    tile = (pixels, palette, 8, 8, 'rgba5551-be', 'clamp')
+    group = [(tuple(vertices[i] for i in face), tile) for face in ((0, 1, 2), (0, 2, 3), (0, 3, 1))]
+    monkeypatch.setattr(view, 'observations', lambda *args, **kwargs: [group])
+    decoded = {0: b'geometry'+b''.join(points), 100: b'texture'+pixels+palette}
+    monkeypatch.setattr(paired.paired_resources, 'unpack_asset', lambda image, asset: decoded.get(asset['offset']))
+    image = bytes(200)
+    assets = [dict(offset=0, size=4, layout='paired-resource-models'),
+              dict(offset=100, size=4, layout='paired-resource-textures')]
+    return image, assets, decoded
+
+
+def test_task_material_requires_and_rechecks_both_decoded_resources(monkeypatch):
+    image, assets, decoded = fixture(monkeypatch)
+    result, = paired.regions(image, [b'ram'], assets)
+    preview = paired.preview(image, result, {'mesh': 0})
+    assert preview['triangles'] == 3
+    assert (5, 0, 0) in preview['vertices']
+    assert len(preview['materials']) == 1 and preview['materials'][0]['state'] == 'linked'
+    assert all(face['material'] == 0 for face in preview['surfaces'])
+    assert preview['surfaces'][0]['uv'][0] == [0.0625, 0.125]
+    decoded[100] = decoded[100][:-1] + bytes([decoded[100][-1] ^ 1])
+    with pytest.raises(formats.AssetError):
+        paired.preview(image, result, {'mesh': 0})
+    assert not paired.regions(image, [b'ram'], assets)
+
+
+def test_unmatched_or_ambiguous_sources_do_not_claim_a_material(monkeypatch):
+    image, assets, decoded = fixture(monkeypatch)
+    assert not paired.regions(image, [b'ram'], assets[:1])
+    asset, = paired.regions(image, [b'ram'], assets)
+    decoded[0] = b'not the captured vertices'
+    assert not paired.regions(image, [b'ram'], assets)
+    with pytest.raises(formats.AssetError):
+        paired.preview(image, asset, {'mesh': 0})
+
+
+def test_captured_views_have_a_global_mesh_budget(monkeypatch):
+    image, assets, decoded = fixture(monkeypatch)
+    assets.append(dict(offset=120, size=4, layout='paired-resource-models'))
+    decoded[120] = decoded[0]
+    monkeypatch.setattr(paired, '_MAX_MESHES', 1)
+    rows = paired.regions(image, [b'ram'], assets)
+    assert sum(len(row['meshes']) for row in rows) == 1
+    assert all(row['meshes'] for row in rows)
+    assert rows[0]['meshes'][0]['source_count'] == 2

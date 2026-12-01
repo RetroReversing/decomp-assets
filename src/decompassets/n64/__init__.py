@@ -15,6 +15,7 @@
 - runtime_ring12_models.py: task-reached local meshes backed by ring-LZ resources.
 - runtime_rnc_f3dlx_models.py: F3DLX local meshes backed by checked RNC resources.
 - runtime_rnc_f3dlx_view.py: captured view-space meshes backed by checked RNC resources.
+- runtime_paired_ci8_view.py: task-observed CI8 textured views backed by paired resources.
 - runtime_rnc_task_ci4.py: task-drawn CI4 tiles and palettes backed by checked RNC resources.
 - runtime_lzo_block_ci4.py: captured CI4 textures in LZO resources after nibble and palette conversion.
 - lzo_resource_audio.py, lzo_resource_textures.py, lzo_resource_animation.py: named cartridge assets.
@@ -1013,8 +1014,9 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_rnc_chunk_models.LAYOUT:return runtime_rnc_chunk_models.preview(data,asset,selection)
     from . import runtime_rnc_f3dlx_models
     if asset.get('layout') == runtime_rnc_f3dlx_models.LAYOUT:return runtime_rnc_f3dlx_models.preview(data,asset,selection)
-    from . import runtime_rnc_f3dlx_view
+    from . import runtime_paired_ci8_view, runtime_rnc_f3dlx_view
     if asset.get('layout') == runtime_rnc_f3dlx_view.LAYOUT:return runtime_rnc_f3dlx_view.preview(data,asset,selection)
+    if asset.get('layout') == runtime_paired_ci8_view.LAYOUT:return runtime_paired_ci8_view.preview(data,asset,selection)
     from . import runtime_rnc_task_ci4
     if asset.get('layout') == runtime_rnc_task_ci4.LAYOUT:return runtime_rnc_task_ci4.preview(data,asset,selection)
     from . import runtime_f3dlx_packed_frames
