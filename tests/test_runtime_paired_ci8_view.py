@@ -125,6 +125,26 @@ def test_captured_views_keep_distinct_texture_scales_and_vertex_color_state(monk
     assert first['surfaces'][0]['colors'][0] != uncolored['surfaces'][0]['colors'][0]
 
 
+def test_more_than_128_distinct_captures_remain_available(monkeypatch):
+    image, assets, _ = fixture(monkeypatch)
+    original, = view.observations([])
+    groups = []
+    for offset in range(129):
+        group = []
+        for face, tile in original:
+            moved = []
+            for vertex in face:
+                matrix = list(vertex[1])
+                matrix[12] += offset
+                moved.append((vertex[0], tuple(matrix), *vertex[2:]))
+            group.append((tuple(moved), tile))
+        groups.append(group)
+    monkeypatch.setattr(view, 'observations', lambda *args, **kwargs: groups)
+    asset, = paired.regions(image, [b'ram'], assets)
+    assert len(asset['meshes']) == 129 and not asset['truncated']
+    assert paired.preview(image, asset, {'mesh': 128})['triangles'] == 3
+
+
 def test_task_material_can_use_a_checked_directory_member_without_a_static_texture(monkeypatch):
     image, assets, decoded = fixture(monkeypatch)
     monkeypatch.setattr(paired.paired_resources, 'directories', lambda image, check: iter([(64, [(100, 4)])]))
