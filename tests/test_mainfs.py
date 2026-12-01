@@ -41,6 +41,23 @@ def form(chunks):
     return b'FORM' + struct.pack('>I', len(body)) + body
 
 
+def test_form_intensity_images_use_the_declared_pixel_depth():
+    packed4 = struct.pack('>HHBHHHH', 1, 0x124, 4, 2, 2, 0, 2) + bytes.fromhex('05af')
+    packed8 = struct.pack('>HHBHHHH', 2, 0x124, 8, 2, 2, 0, 4) + bytes([0, 85, 170, 255])
+    raw = form([(b'BMP1', packed4), (b'BMP1', packed8)])
+    items = mainfs.form_images(raw)
+    assert [item['preview_settings']['format'] for item in items] == ['i4', 'i8']
+    image = bytes(0x40) + filesystem([[(1, raw, lz(raw))], []]) + bytes(8)
+    asset = next(a for a in n64.regions(image) if a.get('layout') == 'mainfs')
+    for index in range(2):
+        shown = n64.preview(image, asset, {'texture': index})
+        rgba = pixels(base64.b64decode(shown['data_url'].split(',')[1]))
+        assert [rgba[i] for i in range(0, len(rgba), 4)] == [0, 85, 170, 255]
+    bad = bytearray(packed8)
+    struct.pack_into('>H', bad, 11, 3)
+    assert mainfs.form_images(form([(b'BMP1', bytes(bad))])) is None
+
+
 def filesystem(directories):
     """directories: lists of (packing type, raw data, packed data)."""
     head = 4 + 4*len(directories)

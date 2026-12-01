@@ -177,15 +177,24 @@ def form_images(data):
             if count and (length - 4) // count in (2, 4):palettes[number] = (at + 4, count, (length - 4) // count)
     items = []
     for tag, at, length in chunks:
-        if tag != b'BMP1' or length < 0x11:continue
+        if tag != b'BMP1' or length < 0xD:continue
         kind, width, height = int.from_bytes(data[at+2:at+4], 'big'), *struct.unpack_from('>HH', data, at + 5)
         if not 0 < width <= 1024 or not 0 < height <= 1024:continue
         if kind in (0x128, 0x228):
+            if length < 0x11:continue
             number, size = int.from_bytes(data[at+9:at+11], 'big'), int.from_bytes(data[at+0xF:at+0x11], 'big')
             if number not in palettes or size*8 not in (4*width*height, 8*width*height) or 0x11 + size > length:continue
             start, count, colour = palettes[number]
             fmt = 'ci4' if size*8 == 4*width*height else 'ci8'
             items.append(_item(fmt, width, height, at + 0x11, start, 'rgba5551-be' if colour == 2 else 'rgba8888', count))
+        elif kind == 0x124:
+            # The four-bit layout follows the reference reader. A captured
+            # eight-bit image is loaded with an I8 render tile by the game.
+            size = int.from_bytes(data[at+0xB:at+0xD], 'big')
+            bits = data[at+4]
+            fmt = {4: 'i4', 8: 'i8'}.get(bits)
+            if not fmt or size*8 != width*height*bits or 0xD + size > length:continue
+            items.append(_item(fmt, width, height, at + 0xD))
         elif kind in (0x125, 0x126, 0x127):
             size = int.from_bytes(data[at+0xB:at+0xD], 'big')
             fmt = {0x125: 'ia8', 0x126: 'rgb888'}.get(kind) or {16: 'rgba5551-be', 32: 'rgba8888'}.get(data[at+4])
