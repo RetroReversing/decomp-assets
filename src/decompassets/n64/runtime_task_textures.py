@@ -142,7 +142,7 @@ def _trace_f3dex1(ram, start, check, *, resolve_vertices=False):
     return None
 
 
-def observations(snapshots, *, check=lambda: None):
+def observations(snapshots, *, check=lambda: None, draws_only=False):
     """Yield texture commands from complete captured tasks, with physical RAM pointers."""
     result = []
     for ram in snapshots:
@@ -158,7 +158,7 @@ def observations(snapshots, *, check=lambda: None):
             commands = (_trace(ram, start, check) if version == 2 else _trace_f3dex1(ram, start, check))
             if not commands:
                 continue
-            for item in display_lists._textures(commands, dict(start=0, end=len(commands)-8)):
+            for item in display_lists._textures(commands, dict(start=0, end=len(commands)-8), draws_only=draws_only):
                 address, size = item['address'], item['bytes']
                 if item['space'] != 128 or not 0 <= address <= len(ram)-size:
                     continue

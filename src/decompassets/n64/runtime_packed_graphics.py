@@ -146,9 +146,11 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
         runtime_deflate_models,
         runtime_edl_models,
         runtime_erz_models,
+        runtime_erz_task_textures,
         runtime_ring12_models,
         runtime_zip_models,
     )
+    task_textures = runtime_erz_task_textures.observations(snapshots, check) if any(c[2] == 'erz' for c in candidates) else []
     erz_batches = runtime_zip_models._batches(snapshots, check)
     erz_total = 0
     edl_observed = runtime_edl_models.observations(snapshots, check) if any(c[2] == 'edl' for c in candidates) else []
@@ -264,6 +266,10 @@ def regions(image, snapshots, *, check=lambda: None, progress=lambda _: None):
                             continue
                     key = tuple(options.values())
                     items.setdefault(key, item)
+        if codec == 'erz' and task_textures:
+            for item in runtime_erz_task_textures.items(data, task_textures):
+                options = item['preview_settings']
+                items[tuple(options.values())] = item
         if items:
             textures = list(items.values())
             first = textures[0]
