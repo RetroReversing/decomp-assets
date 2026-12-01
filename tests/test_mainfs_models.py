@@ -47,15 +47,32 @@ def test_basic_object_hierarchy_places_geometry_in_parent_space():
     assert len(surfaces) == 2
 
 
-def test_incomplete_or_ambiguous_object_tree_keeps_local_geometry():
+def test_repeated_mesh_references_are_instances_and_cycles_are_rejected():
     vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
     surfaces = [dict(indices=[0, 1, 2])]
     frame = struct.pack('>9f', 0, 0, 0, 0, 0, 0, 1, 1, 1)
     root = b'\x3d' + struct.pack('>H', 0) + struct.pack('>HHH', 2, 1, 1) + frame
     mesh = b'\x3a' + struct.pack('>H', 1) + struct.pack('>BHH', 0, 0, 1) + frame
     objects = struct.pack('>HH', 2, 0) + struct.pack('>H', len(root)) + root + struct.pack('>H', len(mesh)) + mesh
-    assert mainfs_models._place(objects, vertices, surfaces, [(0, 1)]) is None
+    placed = mainfs_models._place(objects, vertices, surfaces, [(0, 1)])
+    assert placed is not None and len(placed[1]) == 2 and len(placed[0]) == 6
     assert mainfs_models._place(objects[:-1], vertices, surfaces, [(0, 1)]) is None
+    cycle = b'\x3d' + struct.pack('>H', 0) + struct.pack('>HH', 1, 0) + frame
+    cyclic_objects = struct.pack('>HHH', 1, 0, len(cycle)) + cycle
+    assert mainfs_models._place(cyclic_objects, vertices, surfaces, [(0, 1)]) is None
+
+
+def test_detected_model_counts_include_mesh_instances():
+    frame = struct.pack('>9f', 0, 0, 0, 0, 0, 0, 1, 1, 1)
+    root = b'\x3d' + struct.pack('>H', 0) + struct.pack('>HHH', 2, 1, 1) + frame
+    mesh = b'\x3a' + struct.pack('>H', 1) + struct.pack('>BHH', 0, 0, 1) + frame
+    objects = struct.pack('>HH', 2, 0) + b''.join(struct.pack('>H', len(x)) + x for x in (root, mesh))
+    raw = model() + b'OBJ1' + struct.pack('>I', len(objects)) + objects + bytes(len(objects) & 1)
+    image = bytes(0x40) + filesystem([[(1, raw, lz(raw))], []]) + bytes(8)
+    asset = next(a for a in mainfs_models.regions(image) if a['layout'] == mainfs_models.LAYOUT)
+    preview = mainfs_models.preview(image, asset, {})
+    assert (asset['vertices'], asset['triangles']) == (8, 4)
+    assert (len(preview['vertices']), preview['triangles']) == (8, 4)
 
 
 def test_static_skeleton_places_child_meshes_and_rejects_broken_links():
