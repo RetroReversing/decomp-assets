@@ -736,6 +736,7 @@ def preview(data, asset, selection):
         runtime_rnc_scl_textures,
         runtime_scene_textures,
         runtime_sprite_streams,
+        runtime_stride_textures,
         runtime_textures,
         runtime_tiled_ci4,
         runtime_tiled_textures,
@@ -1065,6 +1066,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_ring12_models.LAYOUT:return runtime_ring12_models.preview(data,asset,selection)
     if asset.get('layout') == runtime_lzw_textures.LAYOUT:return runtime_lzw_textures.preview(data,asset,selection)
     if asset.get('layout') == runtime_variable_lz.LAYOUT:return runtime_variable_lz.preview(data,asset,selection)
+    if asset.get('layout') == runtime_stride_textures.LAYOUT:return runtime_stride_textures.preview(data,asset,selection)
     if asset.get('layout') == runtime_deflate_ci8.LAYOUT:return runtime_deflate_ci8.preview(data,asset,selection)
     from . import runtime_dictionary_sprites
     if asset.get('layout') == runtime_dictionary_sprites.LAYOUT:return runtime_dictionary_sprites.preview(data,asset,selection)

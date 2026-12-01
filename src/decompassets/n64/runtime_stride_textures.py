@@ -1,0 +1,120 @@
+"""Indexed textures corroborated by a captured graphics command stream."""
+import hashlib
+import struct
+from collections import defaultdict
+
+from .. import formats
+from . import stride_rle
+
+LAYOUT = 'runtime-stride-ci8'
+
+
+def _commands(data):
+    words = struct.unpack(f'>{len(data)//4}I', data[:len(data)//4*4])
+    at = 0
+    while at+2 <= len(words):
+        op = words[at] >> 24 & 63
+        size = 8+(16 if op & 4 else 0)+(16 if op & 2 else 0)+(4 if op & 1 else 0) if 8 <= op <= 15 else 4 if op in (36, 37) else 2
+        if at+size > len(words):
+            break
+        yield words[at:at+size]
+        at += size
+
+
+def _observed(ram, commands):
+    """Read a CI8 tile only after a complete 256-color palette load."""
+    words = list(_commands(commands))
+    palette = None
+    valid_tlut_at = -1
+    for i, source in enumerate(words):
+        if len(source) == 2 and source[0] >> 24 == 0xf0 and i != valid_tlut_at:
+            palette = None  # an unsupported palette load replaces the prior one
+        if len(source) != 2 or source[0] >> 24 != 0xfd:
+            continue
+        group = words[i:i+7]
+        if len(group) < 7 or any(len(c) != 2 for c in group):
+            continue
+        if source[0] == 0xfd100000:
+            palette = None
+            if (group[1] == (0xe8000000, 0) and group[2][0] == 0xf5000100
+                    and group[3] == (0xe6000000, 0) and group[4][0] >> 24 == 0xf0
+                    and ((group[4][1] >> 14) & 1023)+1 == 256 and group[5] == (0xe7000000, 0)):
+                pointer = source[1] & 0x1fffffff
+                palette = bytes(ram[pointer:pointer+512]) if pointer+512 <= len(ram) else None
+                valid_tlut_at = i+4
+            continue
+        if ((source[0] >> 21 & 7, source[0] >> 19 & 3) != (2, 2) or palette is None
+                or len(set(struct.iter_unpack('>H', palette))) < 4
+                or group[1][0] >> 24 != 0xf5 or group[2] != (0xe6000000, 0)
+                or group[3][0] >> 24 != 0xf3 or group[4] != (0xe7000000, 0)
+                or group[5][0] >> 24 != 0xf5 or (group[5][0] >> 21 & 7, group[5][0] >> 19 & 3) != (2, 1)
+                or group[6][0] != 0xf2000000 or group[6][1] & 0x003003
+                or group[5][1] >> 24 != group[6][1] >> 24):
+            continue
+        width, height = ((group[6][1] >> 14) & 1023)+1, ((group[6][1] >> 2) & 1023)+1
+        length = width*height
+        pointer = source[1] & 0x1fffffff
+        if (not 4 <= width <= 512 or not 4 <= height <= 512 or width % 8
+                or (group[5][0] >> 9 & 511)*8 != width
+                or (((group[3][1] >> 12) & 0xfff)+1)*2 != length or pointer+length > len(ram)):
+            continue
+        pixels = bytes(ram[pointer:pointer+length])
+        if len(set(pixels)) >= 4:
+            yield pixels, palette, width, height
+
+
+def regions(image, captures, *, context=None, check=lambda: None):
+    """Match complete observed pixels to one loader-backed decompressed resource."""
+    observed = [item for ram, commands in captures for item in _observed(ram, commands)]
+    if not observed:
+        return []
+    resources = stride_rle.resources(image, context=context, check=check)
+    found = {}
+    for pixels, palette, width, height in observed:
+        check()
+        matches = []
+        for start, size, raw in resources:
+            at = raw.find(pixels)
+            if at >= 0:
+                matches.append((start, size, raw, at))
+                if raw.find(pixels, at+1) >= 0:
+                    matches.append((start, size, raw, at+1))
+        if len(matches) != 1:
+            continue
+        start, size, raw, offset = matches[0]
+        found[start, offset, palette] = (size, raw, dict(offset=offset, width=width, height=height,
+                                                        palette=palette.hex(), label=f'{width}×{height} CI8',
+                                                        frames=1, palettes=1,
+                                                        levels=[dict(width=width, height=height, offset=0)]))
+    groups = defaultdict(list)
+    for (start, _, _), (size, raw, item) in found.items():
+        groups[start, size, len(raw), hashlib.sha256(raw).hexdigest()].append(item)
+    return [dict(offset=start, size=size, kind='image', media='image', layout=LAYOUT, confidence='validated',
+                 label='Runtime-backed compressed textures', textures=items, texture_count=len(items),
+                 decoded_size=decoded, digest=digest, frames=1, palettes=1, levels=items[0]['levels'],
+                 preview_settings=dict(source='rom', format='auto', offset=start, width=items[0]['width'],
+                                       height=items[0]['height'], display_format='ci8'),
+                 reason='A graphics capture supplies the dimensions and palette; all pixels match a unique decoded resource.')
+            for (start, size, decoded, digest), items in groups.items()]
+
+
+def preview(image, asset, selection):
+    slot = formats.integer(selection.get('texture', 0), 'Texture', 0, len(asset['textures'])-1)
+    item = asset['textures'][slot]
+    decoded = stride_rle.decode(image[asset['offset']:asset['offset']+asset['size']])
+    if not decoded or len(decoded[0]) != asset['decoded_size'] or hashlib.sha256(decoded[0]).hexdigest() != asset['digest']:
+        raise formats.AssetError('The compressed texture resource changed. Scan ROM Explorer again.')
+    try:
+        palette = bytes.fromhex(item['palette'])
+    except (TypeError, ValueError):
+        raise formats.AssetError('The captured palette is invalid. Scan ROM Explorer again.') from None
+    offset, width, height = item['offset'], item['width'], item['height']
+    length = width*height
+    if len(palette) != 512 or offset < 0 or offset+length > len(decoded[0]):
+        raise formats.AssetError('The texture bounds changed. Scan ROM Explorer again.')
+    pixels = decoded[0][offset:offset+length]
+    result = formats.preview(pixels+palette, dict(format='ci8', width=width, height=height,
+                                                  offset=0, palette_offset=len(pixels)))
+    result['details']['note'] = asset['reason']
+    result['settings'] = dict(source='rom', format='auto', offset=asset['offset'], texture=slot)
+    return result

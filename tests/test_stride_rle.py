@@ -34,3 +34,43 @@ def test_terminator_and_limit_reject_invalid_streams():
     assert decode(b'\xa0x\xc0') is None
     assert decode(b'\xa0x\xd1\xff', limit=2) is None
     assert decode(b'\xa0x\xff', limit=0) is None
+
+
+def _resource_fixture():
+    import struct
+
+    image = bytearray(0x3000)
+    words = (0x3c078000, 0x24e71000, 0x000278c0, 0x00ef1821, 0x8c680004,
+             0x8cf90000, 0x8c6c0008, 0x3c0b0000, 0x256b2000, 0x0c000001, 0x0c000002)
+    for i, word in enumerate(words):
+        struct.pack_into('>I', image, 0x100+i*4, word)
+    for i in range(5):
+        struct.pack_into('>I', image, 0x1000+i*4, 0x04000000+i*16)
+    for i in range(4):
+        image[0x2000+i*16:0x2000+i*16+3] = bytes((0xa0, 65+i, 0xff))
+    context = {'functions': [{'rom_offset': 0x100, 'size': len(words)*4}],
+               'segments': [{'rom_start': 0, 'rom_end': len(image), 'vram': 0x80000000}]}
+    return image, context
+
+
+def test_resources_require_loader_mapped_table_and_multiple_complete_streams():
+    from decompassets.n64.stride_rle import resources
+
+    image, context = _resource_fixture()
+    assert [(a, size, raw) for a, size, raw in resources(image, context=context)] == [
+        (0x2000+i*16, 16, bytes([65+i])) for i in range(4)]
+    assert resources(image, context={}) == []
+    assert resources(image, context={'functions': context['functions'], 'segments': []}) == []
+    image[0x2000] = 0xff
+    assert resources(image, context=context) == []
+
+
+def test_resources_reject_ambiguous_table_mapping_and_nonzero_padding():
+    from decompassets.n64.stride_rle import resources
+
+    image, context = _resource_fixture()
+    context['segments'].append({'rom_start': 0x100, 'rom_end': 0x2100, 'vram': 0x80000000})
+    assert resources(image, context=context) == []
+    context['segments'].pop()
+    image[0x2003] = 1
+    assert resources(image, context=context) == []

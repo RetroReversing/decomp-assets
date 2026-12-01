@@ -1,0 +1,50 @@
+"""Captured palettes, pixels and resource identity must all agree."""
+import struct
+
+import pytest
+
+from decompassets import formats
+from decompassets.n64 import runtime_stride_textures as texture
+
+
+def _capture():
+    ram = bytearray(0x600)
+    pixels = bytes(range(64))
+    ram[0x100:0x140] = pixels
+    for i in range(256):
+        struct.pack_into('>H', ram, 0x300+i*2, (i << 1) | 1)
+    palette = [(0xfd100000, 0x300), (0xe8000000, 0), (0xf5000100, 0x07000000),
+               (0xe6000000, 0), (0xf0000000, 0x073fc000), (0xe7000000, 0)]
+    tile = [(0xfd500000, 0x100), (0xf5500000, 0x07000000), (0xe6000000, 0),
+            (0xf3000000, 0x0701f000), (0xe7000000, 0), (0xf5480200, 0), (0xf2000000, 0x0001c01c)]
+    return bytes(ram), palette, tile, pixels
+
+
+def _pack(commands):
+    return b''.join(struct.pack('>2I', *command) for command in commands)
+
+
+def test_observation_requires_matching_palette_tile_and_bounds():
+    ram, palette, tile, pixels = _capture()
+    found = list(texture._observed(ram, _pack(palette+tile)))
+    assert len(found) == 1 and found[0][0] == pixels and found[0][2:] == (8, 8)
+    assert not list(texture._observed(ram, _pack(tile)))
+    stale = palette+[(0xfd100000, 0x300), (0, 0)]+tile
+    assert not list(texture._observed(ram, _pack(stale)))
+    assert not list(texture._observed(ram, _pack(palette+[(0xf0000000, 0)]+tile)))
+    invalid = list(tile)
+    invalid[3] = (0xf3000000, 0x0700f000)
+    assert not list(texture._observed(ram, _pack(palette+invalid)))
+
+
+def test_preview_requires_unique_exact_pixels_and_unchanged_resource(monkeypatch):
+    ram, palette, tile, pixels = _capture()
+    source = bytes([0xbf])+pixels[:32]+bytes([0xbf])+pixels[32:]+b'\xff'
+    monkeypatch.setattr(texture.stride_rle, 'resources', lambda *_args, **_kwargs: [(0, len(source), pixels)])
+    assets = texture.regions(source, [(ram, _pack(palette+tile))])
+    assert len(assets) == 1 and assets[0]['texture_count'] == 1
+    assert texture.preview(source, assets[0], {})['data_url'].startswith('data:image/png;base64,')
+    with pytest.raises(formats.AssetError):
+        texture.preview(bytes(len(source)), assets[0], {})
+    monkeypatch.setattr(texture.stride_rle, 'resources', lambda *_args, **_kwargs: [(0, len(source), pixels*2)])
+    assert texture.regions(source, [(ram, _pack(palette+tile))]) == []
