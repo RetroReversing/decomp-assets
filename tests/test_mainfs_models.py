@@ -29,6 +29,35 @@ def test_model_found_and_previewed_with_quad_split():
     assert [s['indices'] for s in preview['surfaces']] == [[0, 1, 2], [0, 2, 3]]
 
 
+def test_basic_object_hierarchy_places_geometry_in_parent_space():
+    transform = lambda *values: struct.pack('>9f', *values)
+    root = b'\x3d' + struct.pack('>H', 0) + struct.pack('>HH', 1, 1)
+    root += transform(10, 20, 0, 0, 0, 90, 1, 1, 1)
+    mesh = b'\x3a' + struct.pack('>H', 1) + struct.pack('>BHH', 0, 0, 1)
+    mesh += transform(2, 0, 0, 0, 0, 0, 2, 1, 1)
+    objects = struct.pack('>HH', 2, 0) + struct.pack('>H', len(root)) + root + struct.pack('>H', len(mesh)) + mesh
+    raw = model()
+    raw = raw[:4] + struct.pack('>I', len(raw)+len(objects)+(len(objects) & 1)) + raw[8:]
+    raw += b'OBJ1' + struct.pack('>I', len(objects)) + objects + bytes(len(objects) & 1)
+    local, _ = mainfs_models.geometry(raw)
+    placed, surfaces = mainfs_models.geometry(raw, place=True)
+    assert local[0] == [0, 0, 0]
+    assert abs(placed[0][0]-10) < 1e-6 and abs(placed[0][1]-22) < 1e-6
+    assert abs(placed[1][0]-10) < 1e-6 and abs(placed[1][1]-42) < 1e-6
+    assert len(surfaces) == 2
+
+
+def test_incomplete_or_ambiguous_object_tree_keeps_local_geometry():
+    vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    surfaces = [dict(indices=[0, 1, 2])]
+    frame = struct.pack('>9f', 0, 0, 0, 0, 0, 0, 1, 1, 1)
+    root = b'\x3d' + struct.pack('>H', 0) + struct.pack('>HHH', 2, 1, 1) + frame
+    mesh = b'\x3a' + struct.pack('>H', 1) + struct.pack('>BHH', 0, 0, 1) + frame
+    objects = struct.pack('>HH', 2, 0) + struct.pack('>H', len(root)) + root + struct.pack('>H', len(mesh)) + mesh
+    assert mainfs_models._place(objects, vertices, surfaces, [(0, 1)]) is None
+    assert mainfs_models._place(objects[:-1], vertices, surfaces, [(0, 1)]) is None
+
+
 def colored_model(mode, *, invalid_table=False, duplicate_colors=False):
     vertices = struct.pack('>HHf', 4, 0, 0.5)
     vertices += b''.join(struct.pack('>hhhbbb', *xyz, 0, 0, 127)

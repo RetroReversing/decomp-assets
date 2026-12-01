@@ -1,7 +1,7 @@
 """Local FORM geometry in packed main filesystem files.
 
 VTX1, FAC1, MAT1 and COL1 layouts follow the public-domain PartyPlanner64 FORM
-reader; object transforms, textures and animation are not reconstructed here.
+reader; basic object transforms, colors and textures can be reconstructed.
 """
 import math
 import struct
@@ -10,6 +10,95 @@ from .. import formats
 from . import mainfs
 
 LAYOUT = 'mainfs-form-model'
+
+
+def _place(data, vertices, surfaces, face_surfaces):
+    """Place a complete, unambiguous basic object tree; leave other layouts local."""
+    if len(data) < 4:
+        return None
+    count = int.from_bytes(data[:2], 'big')
+    if not 1 <= count <= 4096:
+        return None
+    nodes, pos = {}, 4
+    for _ in range(count):
+        if pos + 5 > len(data):
+            return None
+        size, kind, identity = struct.unpack_from('>HBH', data, pos)
+        end, body = pos + size + 2, pos + 5
+        if size < 3 or end > len(data) or identity in nodes:
+            return None
+        children, faces = [], None
+        if kind == 0x3d:
+            if body + 2 > end:
+                return None
+            n = int.from_bytes(data[body:body+2], 'big')
+            if body + 2 + 2*n + 36 > end:
+                return None
+            children = list(struct.unpack_from(f'>{n}H', data, body+2)) if n else []
+            transform = body + 2 + 2*n
+        elif kind == 0x3a:
+            if body + 5 + 36 > end:
+                return None
+            start, length = struct.unpack_from('>HH', data, body+1)
+            if start + length > len(face_surfaces):
+                return None
+            faces, transform = range(start, start+length), body+5
+        else:
+            # Other nodes may carry skeletons or other data. Unreachable ones
+            # do not affect a completely proven basic tree.
+            nodes[identity] = (kind, [], None, None)
+            pos = end
+            continue
+        values = struct.unpack_from('>9f', data, transform)
+        if not all(math.isfinite(x) and abs(x) <= 1e6 for x in values):
+            return None
+        nodes[identity] = (kind, children, faces, values)
+        pos = end
+    if 0 not in nodes:
+        return None
+    seen, face_ids, meshes = set(), set(), []
+    pending = [(0, ())]
+    while pending:
+        identity, parents = pending.pop()
+        if identity in seen or identity not in nodes:
+            return None
+        seen.add(identity)
+        kind, children, faces, values = nodes[identity]
+        if kind not in (0x3d, 0x3a) or len(parents) >= 128:
+            return None
+        chain = (values,) + parents
+        if faces is not None:
+            if face_ids.intersection(faces):
+                return None
+            face_ids.update(faces)
+            meshes.append((faces, chain))
+        pending.extend((child, chain) for child in children)
+    if face_ids != set(range(len(face_surfaces))):
+        return None
+    placed_vertices, placed_surfaces = [], []
+    for faces, chain in meshes:
+        indices = {}
+        for face in faces:
+            lo, hi = face_surfaces[face]
+            for surface in surfaces[lo:hi]:
+                mapped = []
+                for index in surface['indices']:
+                    if index not in indices:
+                        x, y, z = vertices[index]
+                        for tx, ty, tz, rx, ry, rz, sx, sy, sz in chain:
+                            x, y, z = x*sx, y*sy, z*sz
+                            a, b, c = map(math.radians, (rx, ry, rz))
+                            y, z = y*math.cos(a)-z*math.sin(a), y*math.sin(a)+z*math.cos(a)
+                            x, z = x*math.cos(b)+z*math.sin(b), -x*math.sin(b)+z*math.cos(b)
+                            x, y = x*math.cos(c)-y*math.sin(c), x*math.sin(c)+y*math.cos(c)
+                            x, y, z = x+tx, y+ty, z+tz
+                        if not all(math.isfinite(v) and abs(v) <= 1e12 for v in (x, y, z)):
+                            return None
+                        indices[index] = len(placed_vertices)
+                        placed_vertices.append([x, y, z])
+                    mapped.append(indices[index])
+                placed_surfaces.append({**surface, 'indices': mapped})
+    return (placed_vertices, placed_surfaces) if placed_surfaces else None
 
 
 def _colors(chunks):
@@ -27,7 +116,7 @@ def _colors(chunks):
     return [palette[i] if i < len(palette) else None for i in indices]
 
 
-def geometry(data, *, texture_indices=None):
+def geometry(data, *, texture_indices=None, place=False, placement_info=None):
     """Decode a complete vertex/face pair, rejecting unsupported face types."""
     if data[:4] != b'FORM':
         return None
@@ -46,7 +135,7 @@ def geometry(data, *, texture_indices=None):
         at += 4
         if at + length > len(data):
             return None
-        if tag in (b'VTX1', b'FAC1', b'COL1', b'MAT1'):
+        if tag in (b'VTX1', b'FAC1', b'COL1', b'MAT1', b'OBJ1'):
             if tag in chunks:
                 if tag in (b'VTX1', b'FAC1'):
                     return None
@@ -69,7 +158,7 @@ def geometry(data, *, texture_indices=None):
     face_count = int.from_bytes(f[:2], 'big')
     if not 1 <= face_count <= 16384:
         return None
-    surfaces = []
+    surfaces, face_surfaces = [], []
     pos = 8
     for _ in range(face_count):
         if pos >= len(f) or f[pos] not in (0x16, 0x35):
@@ -82,6 +171,7 @@ def geometry(data, *, texture_indices=None):
         if any(e[0] >= count or not math.isfinite(e[2]) or not math.isfinite(e[3]) for e in entries):
             return None
         material, attribute, mode = struct.unpack_from('>hhB', f, pos+12*number)
+        face_start = len(surfaces)
         for a, b, c in ([(0, 1, 2)] if number == 3 else [(0, 1, 2), (0, 2, 3)]):
             selected = [entries[a], entries[b], entries[c]]
             indices = [material]*3 if mode == 0x36 else [e[1] for e in selected] if mode == 0x37 else []
@@ -90,7 +180,13 @@ def geometry(data, *, texture_indices=None):
                       else [[255, 255, 255, 255]]*3)
             surfaces.append(dict(indices=[e[0] for e in selected], uv=[[e[2], e[3]] for e in selected],
                                  colors=colors, material=(texture_indices or {}).get(attribute, 0)))
+        face_surfaces.append((face_start, len(surfaces)))
         pos += 12*number + 5
+    if place and b'OBJ1' not in ambiguous and (obj := chunks.get(b'OBJ1')):
+        if placed := _place(obj, vertices, surfaces, face_surfaces):
+            if placement_info is not None:
+                placement_info.append('basic hierarchy')
+            return placed
     return vertices, surfaces
 
 
@@ -207,13 +303,16 @@ def preview(image, asset, selection):
         raise formats.AssetError('The filesystem changed. Rescan ROM Explorer.')
     data = mainfs.unpack(image, asset['offset'])
     materials, indices = _textures(data)
-    parsed = geometry(data, texture_indices=indices)
+    placement = []
+    parsed = geometry(data, texture_indices=indices, place=True, placement_info=placement)
     if not parsed:
         raise formats.AssetError('The model changed. Rescan ROM Explorer.')
     vertices, surfaces = parsed
     edges = {tuple(sorted((s['indices'][i], s['indices'][(i+1)%3]))) for s in surfaces for i in range(3)}
     return dict(media='model', vertices=vertices, triangles=len(surfaces), edges=sorted(edges),
                 points=sorted({i for s in surfaces for i in s['indices']}), surfaces=surfaces, materials=materials,
-                details=dict(format='FORM local geometry', vertices=len(vertices), triangles=len(surfaces)),
-                note='Local geometry with available colors and textures; object transforms and animation are separate.',
+                details=dict(format='FORM geometry', vertices=len(vertices), triangles=len(surfaces),
+                             placement=placement[0] if placement else 'local geometry'),
+                note='Geometry with available colors and textures; basic object transforms are applied when complete. '
+                     'Skeletal transforms and animation are separate.',
                 settings=asset['preview_settings'])
