@@ -68,6 +68,7 @@ def regions(image, *, check=lambda: None, progress=lambda _: None, **kwargs):
             continue
         result.append(dict(offset=at, size=following-at, root=root, directory=directory, file=index,
                            kind='animation', media='metadata', layout=LAYOUT, confidence='validated',
+                           animation_family=LAYOUT, animation_group=root,
                            label=f'Animation {directory}/{index}', frames=parsed['frames'],
                            tracks=len(parsed['tracks']), preview_settings=dict(format='auto', source='rom', offset=at),
                            reason='The packed file and its animation tracks and keyframes are bounded and consistent.'))

@@ -12,14 +12,40 @@ from . import mainfs
 LAYOUT = 'mainfs-form-model'
 
 
-def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_info=None):
+def _animation_overrides(tracks, frame):
+    """Sample the reference viewer's linear object tracks at a whole frame."""
+    result = {}
+    kinds = {'Translation': 0, 'Rotation': 3, 'Scale': 6}
+    axes = {'X': 0, 'Y': 1, 'Z': 2}
+    for track in tracks:
+        component = kinds[track['kind']] + axes[track['axis']]
+        target = result.setdefault(track['object_index'], {})
+        keys = track['keyframes']
+        if component in target or not keys:
+            raise formats.AssetError('The animation has duplicate or empty tracks. Choose another animation.')
+        if frame <= keys[0][0]:
+            value = keys[0][1]
+        elif frame >= keys[-1][0]:
+            value = keys[-1][1]
+        else:
+            right = next(i for i in range(1, len(keys)) if keys[i][0] >= frame)
+            left = right - 1
+            fraction = (frame - keys[left][0]) / (keys[right][0] - keys[left][0])
+            value = keys[left][1] + fraction * (keys[right][1] - keys[left][1])
+        if not math.isfinite(value) or abs(value) > 1e6:
+            raise formats.AssetError('The animation has unsupported values. Choose another animation.')
+        target[component] = value
+    return result
+
+
+def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_info=None, overrides=None):
     """Place a complete, unambiguous object and static skeleton tree."""
     if len(data) < 4:
         return None
     count = int.from_bytes(data[:2], 'big')
     if not 1 <= count <= 4096:
         return None
-    nodes, pos = {}, 4
+    nodes, pos, object_index, targeted = {}, 4, 0, set()
     for _ in range(count):
         if pos + 5 > len(data):
             return None
@@ -57,8 +83,19 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_inf
         values = struct.unpack_from('>9f', data, transform)
         if not all(math.isfinite(x) and abs(x) <= 1e6 for x in values):
             return None
+        if kind == 0x3d:
+            if overrides and object_index in overrides:
+                targeted.add(identity)
+                values = list(values)
+                for component, value in overrides[object_index].items():
+                    values[component] = value
+                values = tuple(values)
+            object_index += 1
         nodes.setdefault(identity, []).append((kind, children, faces, values))
         pos = end
+    if (overrides and any(index >= object_index for index in overrides)
+            or any(len(nodes[identity]) != 1 for identity in targeted)):
+        return None
     if 0 not in nodes or len(nodes[0]) != 1:
         return None
     skls = {}
@@ -79,7 +116,7 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_inf
                 return None
             entries.append((obj, transform, sibling, parent))
         skls[identity] = entries
-    face_owners, meshes, omitted, visits, expanded = {}, [], False, 0, 0
+    face_owners, meshes, omitted, visits, expanded, reached = {}, [], False, 0, 0, set()
     pending = [(('obj', 0), (), frozenset())]
     while pending:
         key, parents, ancestors = pending.pop()
@@ -119,6 +156,8 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_inf
         if identity not in nodes or key[2] >= len(nodes[identity]):
             return None
         kind, children, faces, values = nodes[identity][key[2]]
+        if identity in targeted:
+            reached.add(identity)
         if kind in (0x3e, 0x61):
             # The reference viewer skips these non-mesh object types; their
             # purpose remains unknown, so label the result as partial.
@@ -143,7 +182,7 @@ def _place(data, vertices, surfaces, face_surfaces, skeletons=(), *, partial_inf
             if len(pending) + len(children) > 65536:
                 return None
             pending.extend((('obj', child), chain, ancestors) for child in children)
-    if set(face_owners) != set(range(len(face_surfaces))):
+    if reached != targeted or set(face_owners) != set(range(len(face_surfaces))):
         return None
     placed_vertices, placed_surfaces = [], []
     for faces, chain in meshes:
@@ -188,7 +227,7 @@ def _colors(chunks):
     return [palette[i] if i < len(palette) else None for i in indices]
 
 
-def geometry(data, *, texture_indices=None, place=False, placement_info=None):
+def geometry(data, *, texture_indices=None, place=False, placement_info=None, overrides=None):
     """Decode a complete vertex/face pair, rejecting unsupported face types."""
     if data[:4] != b'FORM':
         return None
@@ -258,7 +297,8 @@ def geometry(data, *, texture_indices=None, place=False, placement_info=None):
         pos += 12*number + 5
     if place and b'OBJ1' not in ambiguous and (obj := chunks.get(b'OBJ1')):
         partial = []
-        if placed := _place(obj, vertices, surfaces, face_surfaces, skeletons, partial_info=partial):
+        if placed := _place(obj, vertices, surfaces, face_surfaces, skeletons, partial_info=partial,
+                            overrides=overrides):
             if placement_info is not None:
                 placement_info.append('partial static hierarchy' if partial[0] else 'static hierarchy')
             return placed
@@ -364,6 +404,7 @@ def regions(image, *, check=lambda: None, **kwargs):
             continue
         result.append(dict(offset=at, size=following-at, root=root, directory=directory, file=index,
                            kind='3d model', media='model', layout=LAYOUT, confidence='validated',
+                           manual_animation_family='mainfs-mtnx', animation_group=root,
                            label=f'FORM geometry {directory}/{index}', vertices=len(vertices), triangles=len(surfaces),
                            meshes=[dict(label='Local geometry', vertices=len(vertices), triangles=len(surfaces))],
                            preview_settings=dict(format='auto', source='rom', offset=at),
@@ -384,10 +425,38 @@ def preview(image, asset, selection):
         raise formats.AssetError('The model changed. Rescan ROM Explorer.')
     vertices, surfaces = parsed
     edges = {tuple(sorted((s['indices'][i], s['indices'][(i+1)%3]))) for s in surfaces for i in range(3)}
-    return dict(media='model', vertices=vertices, triangles=len(surfaces), edges=sorted(edges),
-                points=sorted({i for s in surfaces for i in s['indices']}), surfaces=surfaces, materials=materials,
-                details=dict(format='FORM geometry', vertices=len(vertices), triangles=len(surfaces),
-                             placement=placement[0] if placement else 'local geometry'),
-                note='Geometry with available colors and textures. Partial hierarchies omit unsupported objects; '
-                     'animation is separate.',
-                settings=asset['preview_settings'])
+    result = dict(media='model', vertices=vertices, triangles=len(surfaces), edges=sorted(edges),
+                  points=sorted({i for s in surfaces for i in s['indices']}), surfaces=surfaces, materials=materials,
+                  details=dict(format='FORM geometry', vertices=len(vertices), triangles=len(surfaces),
+                               placement=placement[0] if placement else 'local geometry'),
+                  note='Geometry with available colors and textures. Partial hierarchies omit unsupported objects.',
+                  settings=dict(asset['preview_settings']))
+    selected = selection.get('animation')
+    if selected not in (None, ''):
+        from . import mainfs_animation
+
+        offset = formats.integer(selected, 'Animation', 0, len(image)-1)
+        if not any(at == offset for _, _, at in files):
+            raise formats.AssetError('Choose an animation file from this filesystem.')
+        animation = mainfs_animation.parse(mainfs.unpack(image, offset))
+        if animation is None:
+            raise formats.AssetError('Choose a validated animation file from this filesystem.')
+        count = animation['frames']
+        if (not placement or not 1 <= count <= 600 or len(vertices)*count > 250000
+                or len(surfaces)*count > 500000):
+            raise formats.AssetError('This model and animation exceed the preview limits or have no complete hierarchy.')
+        frames = []
+        for frame in range(count):
+            sampled = _animation_overrides(animation['tracks'], frame)
+            frame_placement = []
+            pose = geometry(data, texture_indices=indices, place=True, placement_info=frame_placement, overrides=sampled)
+            if not pose or not frame_placement or pose[1] != surfaces or len(pose[0]) != len(vertices):
+                raise formats.AssetError('These animation tracks do not match the model hierarchy. Choose another animation.')
+            frames.append(pose[0])
+        result['animation'] = dict(frames=count, vertex_frames=frames)
+        result['settings']['animation'] = offset
+        result['note'] += (' The animation was selected manually; model association is unverified. '
+                           'Playback uses linear keyframe interpolation without game-driven overrides.')
+    else:
+        result['note'] += ' Animation is separate.'
+    return result
