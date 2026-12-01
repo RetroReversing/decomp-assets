@@ -6,7 +6,7 @@ import pytest
 
 from decompassets import n64
 from decompassets.formats import AssetError
-from decompassets.n64 import mainfs, mainfs_models
+from decompassets.n64 import mainfs, mainfs_embedded_motion, mainfs_models
 
 from .test_mainfs import GREEN, RED, filesystem, form, lz
 from .test_mainfs_animation import animation
@@ -81,6 +81,30 @@ def test_animation_interpolates_tracks_and_rejects_duplicates():
     assert mainfs_models._animation_overrides([track], 20) == {0: {0: 12}}
     with pytest.raises(AssetError, match='duplicate'):
         mainfs_models._animation_overrides([track, track], 5)
+
+
+def test_embedded_motion_resolves_object_id_and_animates_model():
+    transform = struct.pack('>9f', 0, 0, 0, 0, 0, 0, 1, 1, 1)
+    root = b'\x3d' + struct.pack('>HHH', 0, 1, 42) + transform
+    group = b'\x3d' + struct.pack('>HHH', 42, 1, 1) + transform
+    mesh = b'\x3a' + struct.pack('>HBHH', 1, 0, 0, 1) + transform
+    objects = struct.pack('>HH', 3, 0) + b''.join(struct.pack('>H', len(x)) + x for x in (root, group, mesh))
+    track = bytes([0x0d, 0x17, 0, 0, 0, 0, 0x45, 0x49, 0x54, 2])
+    track += struct.pack('>HfHf', 0, 0, 10, 20)
+    motion = struct.pack('>HBHH', 42, 1, 10, len(track)) + track
+    base = model()
+    raw = base + b'OBJ1' + struct.pack('>I', len(objects)) + objects + bytes(len(objects) & 1)
+    raw += b'MTN1' + struct.pack('>I', len(motion)) + motion + bytes(len(motion) & 1)
+    image = bytes(0x40) + filesystem([[(1, raw, lz(raw))], []]) + bytes(8)
+    asset = mainfs_models.regions(image)[0]
+    assert asset['embedded_animation'] == {'frames': 10, 'tracks': 1}
+    result = mainfs_models.preview(image, asset, {'animation': 'embedded'})
+    assert result['animation']['vertex_frames'][0][0] == [0, 0, 0]
+    assert result['animation']['vertex_frames'][5][0] == [10, 0, 0]
+    assert 'embedded linear tracks' in result['note']
+    unsupported = bytearray(raw)
+    unsupported[unsupported.index(b'MTN1') + 8 + 5 + 2 + 7] = 0x23
+    assert mainfs_embedded_motion.parse(unsupported) is None
 
 
 def test_repeated_mesh_references_are_instances_and_cycles_are_rejected():

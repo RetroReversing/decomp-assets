@@ -7,7 +7,7 @@ import math
 import struct
 
 from .. import formats
-from . import mainfs
+from . import mainfs, mainfs_embedded_motion
 
 LAYOUT = 'mainfs-form-model'
 
@@ -391,7 +391,8 @@ def regions(image, *, check=lambda: None, **kwargs):
         try:
             if mainfs.unpack(image, at, mainfs.PEEK)[:4] != b'FORM':
                 continue
-            parsed = geometry(mainfs.unpack(image, at), place=True)
+            data = mainfs.unpack(image, at)
+            parsed = geometry(data, place=True)
         except (formats.AssetError, struct.error):
             continue
         if not parsed:
@@ -402,13 +403,17 @@ def regions(image, *, check=lambda: None, **kwargs):
         following = files[i+1][2] if i+1 < len(files) else min(len(image), at + 8 + int.from_bytes(image[at:at+4], 'big'))
         if following <= at:
             continue
-        result.append(dict(offset=at, size=following-at, root=root, directory=directory, file=index,
+        motion = mainfs_embedded_motion.parse(data)
+        asset = dict(offset=at, size=following-at, root=root, directory=directory, file=index,
                            kind='3d model', media='model', layout=LAYOUT, confidence='validated',
                            manual_animation_family='mainfs-mtnx', animation_group=root,
                            label=f'FORM geometry {directory}/{index}', vertices=len(vertices), triangles=len(surfaces),
                            meshes=[dict(label='Local geometry', vertices=len(vertices), triangles=len(surfaces))],
                            preview_settings=dict(format='auto', source='rom', offset=at),
-                           reason='The bounded filesystem file has consistent vertex and face chunks.'))
+                           reason='The bounded filesystem file has consistent vertex and face chunks.')
+        if motion:
+            asset['embedded_animation'] = dict(frames=motion['frames'], tracks=len(motion['tracks']))
+        result.append(asset)
     return result
 
 
@@ -435,10 +440,14 @@ def preview(image, asset, selection):
     if selected not in (None, ''):
         from . import mainfs_animation
 
-        offset = formats.integer(selected, 'Animation', 0, len(image)-1)
-        if not any(at == offset for _, _, at in files):
-            raise formats.AssetError('Choose an animation file from this filesystem.')
-        animation = mainfs_animation.parse(mainfs.unpack(image, offset))
+        embedded = selected == 'embedded'
+        if embedded:
+            animation = mainfs_embedded_motion.parse(data)
+        else:
+            offset = formats.integer(selected, 'Animation', 0, len(image)-1)
+            if not any(at == offset for _, _, at in files):
+                raise formats.AssetError('Choose an animation file from this filesystem.')
+            animation = mainfs_animation.parse(mainfs.unpack(image, offset))
         if animation is None:
             raise formats.AssetError('Choose a validated animation file from this filesystem.')
         count = animation['frames']
@@ -454,9 +463,12 @@ def preview(image, asset, selection):
                 raise formats.AssetError('These animation tracks do not match the model hierarchy. Choose another animation.')
             frames.append(pose[0])
         result['animation'] = dict(frames=count, vertex_frames=frames)
-        result['settings']['animation'] = offset
-        result['note'] += (' The animation was selected manually; model association is unverified. '
-                           'Playback uses linear keyframe interpolation without game-driven overrides.')
+        result['settings']['animation'] = 'embedded' if embedded else offset
+        if embedded:
+            result['note'] += ' Playback uses embedded linear tracks without game-driven overrides.'
+        else:
+            result['note'] += (' The animation was selected manually; model association is unverified. '
+                               'Playback uses linear keyframe interpolation without game-driven overrides.')
     else:
         result['note'] += ' Animation is separate.'
     return result
