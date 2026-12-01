@@ -62,6 +62,8 @@ def regions(image, snapshots, assets, *, check=lambda: None, progress=lambda _: 
                     if a.get('layout') == 'paired-resource-textures'}
     by_source, seen = {}, set()
     emitted = emitted_faces = 0
+    # The task tracer also bounds its groups and faces before this matcher.
+    truncated = len(groups) >= view._MAX_GROUPS or sum(map(len, groups)) >= view._MAX_TOTAL_FACES
     for group in groups:
         check()
         vertices, indices, faces, tiles = [], {}, [], []
@@ -122,6 +124,7 @@ def regions(image, snapshots, assets, *, check=lambda: None, progress=lambda _: 
         for key in sources:
             entries = by_source.setdefault(key, [])
             if len(entries) >= _MAX_MESHES or emitted >= _MAX_MESHES or emitted_faces + len(faces) > _MAX_TOTAL_FACES:
+                truncated = True
                 continue
             emitted += 1
             emitted_faces += len(faces)
@@ -130,7 +133,7 @@ def regions(image, snapshots, assets, *, check=lambda: None, progress=lambda _: 
                 face_materials=face_materials, vertices=len(vertices), triangles=len(faces), source_count=len(sources)))
     progress(dict(phase='Matching captured CI8 views', done=1, total=1))
     return [dict(offset=key[0], size=key[1], codec=key[2], digest=hashlib.sha256(resources[key]).hexdigest(),
-                 kind='3d model', media='model', layout=LAYOUT, confidence='validated',
+                 kind='3d model', media='model', layout=LAYOUT, confidence='validated', truncated=truncated,
                  label='Captured textured view', meshes=meshes, vertices=sum(m['vertices'] for m in meshes),
                  triangles=sum(m['triangles'] for m in meshes),
                  preview_settings=dict(source='rom', format='auto', offset=key[0]),
@@ -203,6 +206,8 @@ def preview(image, asset, selection):
         raise formats.AssetError('The captured model is invalid or changed. Scan ROM Explorer again.') from None
     edges = {tuple(sorted((face[i], face[(i+1)%3]))) for face in faces for i in range(3)}
     note = 'Captured view-space geometry with verified CI8 texture bindings; lighting and animation are not reconstructed.'
+    if asset.get('truncated') is True:
+        note += ' The capture limit was reached; additional views may be omitted.'
     if mesh.get('source_count', 1) > 1 or any(source.get('source_count', 1) > 1 for source in sources):
         note += ' Some captured bytes match multiple resources or positions; their precise source is unknown.'
     return dict(media='model', vertices=vertices, triangles=len(faces), edges=sorted(edges),

@@ -46,6 +46,7 @@ def test_task_material_requires_and_rechecks_both_decoded_resources(monkeypatch)
     result, = paired.regions(image, [b'ram'], assets)
     preview = paired.preview(image, result, {'mesh': 0})
     assert preview['triangles'] == 3
+    assert not result['truncated'] and 'capture limit' not in preview['note']
     assert (5, 0, 0) in preview['vertices']
     assert len(preview['materials']) == 1 and preview['materials'][0]['state'] == 'linked'
     assert all(face['material'] == 0 for face in preview['surfaces'])
@@ -75,3 +76,5 @@ def test_captured_views_have_a_global_mesh_budget(monkeypatch):
     assert sum(len(row['meshes']) for row in rows) == 1
     assert all(row['meshes'] for row in rows)
     assert rows[0]['meshes'][0]['source_count'] == 2
+    assert rows[0]['truncated'] is True
+    assert 'capture limit was reached' in paired.preview(image, rows[0], {'mesh': 0})['note']
