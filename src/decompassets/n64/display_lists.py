@@ -230,7 +230,7 @@ def _textures(image, group, *, draws_only=False):
         if cmd in DRAWS:
             used = (w1 >> 24) & 7 if cmd in (0xE4, 0xE5) else current
             if touched or cmd not in END_LISTS:
-                for number in sorted(({used} if enabled and cmd not in END_LISTS else set()) if draws_only else
+                for number in sorted(({used} if (enabled or cmd in (0xE4, 0xE5)) and cmd not in END_LISTS else set()) if draws_only else
                                      touched | ({used} if cmd not in END_LISTS else set())):
                     found = _tile(tiles, sizes, loaded, number, tlut_mode)
                     found = found and _palette(found, palettes, palette_type)
