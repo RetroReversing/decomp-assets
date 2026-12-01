@@ -13,7 +13,7 @@ def _capture():
     ram[0x100:0x140] = pixels
     for i in range(256):
         struct.pack_into('>H', ram, 0x300+i*2, (i << 1) | 1)
-    palette = [(0xfd100000, 0x300), (0xe8000000, 0), (0xf5000100, 0x07000000),
+    palette = [(0xef008000, 0), (0xfd100000, 0x300), (0xe8000000, 0), (0xf5000100, 0x07000000),
                (0xe6000000, 0), (0xf0000000, 0x073fc000), (0xe7000000, 0)]
     tile = [(0xfd500000, 0x100), (0xf5500000, 0x07000000), (0xe6000000, 0),
             (0xf3000000, 0x0701f000), (0xe7000000, 0), (0xf5480200, 0), (0xf2000000, 0x0001c01c)]
@@ -27,7 +27,11 @@ def _pack(commands):
 def test_observation_requires_matching_palette_tile_and_bounds():
     ram, palette, tile, pixels = _capture()
     found = list(texture._observed(ram, _pack(palette+tile)))
-    assert len(found) == 1 and found[0][0] == pixels and found[0][2:] == (8, 8)
+    assert len(found) == 1 and found[0][0] == pixels and found[0][2:] == (8, 8, 'rgba5551-be')
+    ia_palette = list(palette)
+    ia_palette[0] = (0xef00c000, 0)
+    assert list(texture._observed(ram, _pack(ia_palette+tile)))[0][-1] == 'ia16'
+    assert not list(texture._observed(ram, _pack(palette[1:]+tile)))
     assert not list(texture._observed(ram, _pack(tile)))
     stale = palette+[(0xfd100000, 0x300), (0, 0)]+tile
     assert not list(texture._observed(ram, _pack(stale)))
@@ -39,7 +43,7 @@ def test_observation_requires_matching_palette_tile_and_bounds():
     wrong_tile[3] = (0xf3000000, 0x0601f000)
     assert not list(texture._observed(ram, _pack(palette+wrong_tile)))
     wrong_palette = list(palette)
-    wrong_palette[4] = (0xf0000000, 0x063fc000)
+    wrong_palette[5] = (0xf0000000, 0x063fc000)
     assert not list(texture._observed(ram, _pack(wrong_palette+tile)))
 
 
@@ -51,6 +55,7 @@ def test_preview_requires_unique_exact_pixels_and_unchanged_resource(monkeypatch
     assert len(assets) == 1 and assets[0]['texture_count'] == 1
     assert n64.preview(source, assets[0], {})['data_url'].startswith('data:image/png;base64,')
     assert assets[0]['textures'][0]['preview_settings']['format'] == 'ci8'
+    assert assets[0]['textures'][0]['preview_settings']['palette_format'] == 'rgba5551-be'
     with pytest.raises(formats.AssetError):
         texture.preview(bytes(len(source)), assets[0], {})
     monkeypatch.setattr(texture.stride_rle, 'resources', lambda *_args, **_kwargs: [(0, len(source), pixels*2)])

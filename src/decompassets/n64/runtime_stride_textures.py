@@ -26,7 +26,10 @@ def _observed(ram, commands):
     words = list(_commands(commands))
     palette = None
     valid_tlut_at = -1
+    mode = None
     for i, source in enumerate(words):
+        if len(source) == 2 and source[0] >> 24 == 0xef:
+            mode = (source[0] >> 14) & 3
         if len(source) == 2 and source[0] >> 24 == 0xf0 and i != valid_tlut_at:
             palette = None  # an unsupported palette load replaces the prior one
         if len(source) != 2 or source[0] >> 24 != 0xfd:
@@ -45,7 +48,7 @@ def _observed(ram, commands):
                 valid_tlut_at = i+4
             continue
         if ((source[0] >> 21 & 7, source[0] >> 19 & 3) != (2, 2) or palette is None
-                or len(set(struct.iter_unpack('>H', palette))) < 4
+                or mode not in (2, 3) or len(set(struct.iter_unpack('>H', palette))) < 4
                 or group[1][0] >> 24 != 0xf5 or (group[1][0] >> 21 & 7, group[1][0] >> 19 & 3) != (2, 2)
                 or group[2] != (0xe6000000, 0) or group[1][1] >> 24 != group[3][1] >> 24
                 or group[3][0] >> 24 != 0xf3 or group[4] != (0xe7000000, 0)
@@ -62,7 +65,7 @@ def _observed(ram, commands):
             continue
         pixels = bytes(ram[pointer:pointer+length])
         if len(set(pixels)) >= 4:
-            yield pixels, palette, width, height
+            yield pixels, palette, width, height, 'rgba5551-be' if mode == 2 else 'ia16'
 
 
 def regions(image, captures, *, context=None, check=lambda: None):
@@ -72,7 +75,7 @@ def regions(image, captures, *, context=None, check=lambda: None):
         return []
     resources = stride_rle.resources(image, context=context, check=check)
     found = {}
-    for pixels, palette, width, height in observed:
+    for pixels, palette, width, height, palette_format in observed:
         check()
         matches = []
         for start, size, raw in resources:
@@ -84,14 +87,15 @@ def regions(image, captures, *, context=None, check=lambda: None):
         if len(matches) != 1:
             continue
         start, size, raw, offset = matches[0]
-        found[start, offset, palette] = (size, raw, dict(offset=offset, width=width, height=height,
-                                                        palette=palette.hex(), label=f'{width}×{height} CI8',
+        found[start, offset, palette, palette_format] = (size, raw, dict(offset=offset, width=width, height=height,
+                                                        palette=palette.hex(), palette_format=palette_format,
+                                                        label=f'{width}×{height} CI8',
                                                         frames=1, palettes=1,
                                                         levels=[dict(width=width, height=height, offset=0)],
                                                         preview_settings=dict(format='ci8', width=width, height=height,
-                                                                              offset=offset)))
+                                                                              offset=offset, palette_format=palette_format)))
     groups = defaultdict(list)
-    for (start, _, _), (size, raw, item) in found.items():
+    for (start, _, _, _), (size, raw, item) in found.items():
         groups[start, size, len(raw), hashlib.sha256(raw).hexdigest()].append(item)
     return [dict(offset=start, size=size, kind='image', media='image', layout=LAYOUT, confidence='validated',
                  label='Runtime-backed compressed textures', textures=items, texture_count=len(items),
@@ -118,7 +122,13 @@ def preview(image, asset, selection):
         raise formats.AssetError('The texture bounds changed. Scan ROM Explorer again.')
     pixels = decoded[0][offset:offset+length]
     result = formats.preview(pixels+palette, dict(format='ci8', width=width, height=height,
-                                                  offset=0, palette_offset=len(pixels)))
+                                                  offset=0, palette_offset=len(pixels),
+                                                  palette_format=item.get('palette_format', 'rgba5551-be')))
     result['details']['note'] = asset['reason']
     result['settings'] = dict(source='rom', format='auto', offset=asset['offset'], texture=slot)
     return result
+
+
+def has_resources(image, *, context=None, check=lambda: None):
+    """Request command capture only for a loader-backed compressed directory."""
+    return bool(stride_rle.resources(image, context=context, check=check))
