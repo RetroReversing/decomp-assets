@@ -1,7 +1,8 @@
 """Indexed textures corroborated by a captured graphics command stream."""
 import hashlib
 import struct
-from collections import defaultdict
+from collections import defaultdict, deque
+from itertools import islice
 
 from .. import formats
 from . import stride_rle
@@ -10,32 +11,43 @@ LAYOUT = 'runtime-stride-ci8'
 
 
 def _commands(data):
-    words = struct.unpack(f'>{len(data)//4}I', data[:len(data)//4*4])
     at = 0
-    while at+2 <= len(words):
-        op = words[at] >> 24 & 63
+    while at+8 <= len(data):
+        first = struct.unpack_from('>I', data, at)[0]
+        op = first >> 24 & 63
         size = 8+(16 if op & 4 else 0)+(16 if op & 2 else 0)+(4 if op & 1 else 0) if 8 <= op <= 15 else 4 if op in (36, 37) else 2
-        if at+size > len(words):
+        if at+4*size > len(data):
             break
-        yield words[at:at+size]
-        at += size
+        yield struct.unpack_from(f'>{size}I', data, at)
+        at += 4*size
+
+
+def _windows(data):
+    commands = iter(_commands(data))
+    window = deque(islice(commands, 7))
+    while len(window) == 7:
+        yield tuple(window)
+        window.popleft()
+        try:
+            window.append(next(commands))
+        except StopIteration:
+            break
 
 
 def _observed(ram, commands):
     """Read a CI8 tile only after a complete 256-color palette load."""
-    words = list(_commands(commands))
     palette = None
     valid_tlut_at = -1
     mode = None
-    for i, source in enumerate(words):
+    for i, group in enumerate(_windows(commands)):
+        source = group[0]
         if len(source) == 2 and source[0] >> 24 == 0xef:
             mode = (source[0] >> 14) & 3
         if len(source) == 2 and source[0] >> 24 == 0xf0 and i != valid_tlut_at:
             palette = None  # an unsupported palette load replaces the prior one
         if len(source) != 2 or source[0] >> 24 != 0xfd:
             continue
-        group = words[i:i+7]
-        if len(group) < 7 or any(len(c) != 2 for c in group):
+        if any(len(c) != 2 for c in group):
             continue
         if source[0] == 0xfd100000:
             palette = None
