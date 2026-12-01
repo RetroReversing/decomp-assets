@@ -27,7 +27,7 @@ def _colors(chunks):
     return [palette[i] if i < len(palette) else None for i in indices]
 
 
-def geometry(data):
+def geometry(data, *, texture_indices=None):
     """Decode a complete vertex/face pair, rejecting unsupported face types."""
     if data[:4] != b'FORM':
         return None
@@ -81,7 +81,7 @@ def geometry(data):
         entries = [struct.unpack_from('>Hhff', f, pos+12*i) for i in range(number)]
         if any(e[0] >= count or not math.isfinite(e[2]) or not math.isfinite(e[3]) for e in entries):
             return None
-        material, _, mode = struct.unpack_from('>hhB', f, pos+12*number)
+        material, attribute, mode = struct.unpack_from('>hhB', f, pos+12*number)
         for a, b, c in ([(0, 1, 2)] if number == 3 else [(0, 1, 2), (0, 2, 3)]):
             selected = [entries[a], entries[b], entries[c]]
             indices = [material]*3 if mode == 0x36 else [e[1] for e in selected] if mode == 0x37 else []
@@ -89,9 +89,84 @@ def geometry(data):
                       and all(0 <= i < len(materials) and materials[i] is not None for i in indices)
                       else [[255, 255, 255, 255]]*3)
             surfaces.append(dict(indices=[e[0] for e in selected], uv=[[e[2], e[3]] for e in selected],
-                                 colors=colors, material=0))
+                                 colors=colors, material=(texture_indices or {}).get(attribute, 0)))
         pos += 12*number + 5
     return vertices, surfaces
+
+
+def _textures(data):
+    """Resolve face attributes to unique in-file bitmaps, retaining each axis's wrap mode."""
+    chunks, at = [], 8
+    while at + 8 <= len(data):
+        tag = data[at:at+4]
+        at += 4
+        if tag == b'HBIN':
+            if data[at:at+4] != b'MODE':
+                return [], {}
+            at += 4
+        if at + 4 > len(data):
+            return [], {}
+        length = int.from_bytes(data[at:at+4], 'big')
+        at += 4
+        if at + length > len(data):
+            return [], {}
+        chunks.append((tag, at, length))
+        at += length + (length & 1)
+    if at != len(data):
+        return [], {}
+    attributes = [(offset, size) for tag, offset, size in chunks if tag == b'ATR1']
+    if len(attributes) != 1 or attributes[0][1] < 2:
+        return [], {}
+    palettes = [int.from_bytes(data[offset:offset+2], 'big') for tag, offset, size in chunks
+                if tag == b'PAL1' and size >= 2]
+    if len(palettes) != len(set(palettes)):
+        return [], {}
+    bitmaps, duplicate = {}, set()
+    for tag, offset, size in chunks:
+        if tag != b'BMP1' or size < 2:
+            continue
+        identity = int.from_bytes(data[offset:offset+2], 'big')
+        if identity in bitmaps:
+            duplicate.add(identity)
+        bitmaps[identity] = (offset, offset+size)
+    images = mainfs.form_images(data) or []
+    offset, size = attributes[0]
+    count = int.from_bytes(data[offset:offset+2], 'big')
+    if count > 256:
+        return [], {}
+    pos, end = offset+2, offset+size
+    parsed = []
+    for _ in range(count):
+        if pos + 12 > end:
+            return [], {}
+        length = int.from_bytes(data[pos:pos+2], 'big')
+        if length < 10 or pos + length + 2 > end:
+            return [], {}
+        parsed.append((int.from_bytes(data[pos+10:pos+12], 'big'), data[pos+5], data[pos+6]))
+        pos += length + 2
+    wraps = {0x2c: 'mirror', 0x2d: 'repeat', 0x2e: 'clamp'}
+    materials, indices, pixels = [{}], {}, 0
+    for index, (identity, sx, sy) in enumerate(parsed):
+        if identity in duplicate or identity not in bitmaps or sx not in wraps or sy not in wraps:
+            continue
+        lo, hi = bitmaps[identity]
+        choices = [item for item in images if lo <= item['preview_settings']['offset'] < hi]
+        if len(choices) != 1:
+            continue
+        settings = choices[0]['preview_settings']
+        pixels += settings['width'] * settings['height']
+        if pixels > 8 * 1024 * 1024:
+            break  # one preview must remain bounded even for adversarial files
+        try:
+            picture = formats.preview(data + bytes(1024), settings)
+        except (formats.AssetError, ValueError, struct.error):
+            continue
+        if picture.get('media') != 'image':
+            continue
+        indices[index] = len(materials)
+        materials.append(dict(image=picture['data_url'], wrap_s=wraps[sx], wrap_t=wraps[sy],
+                              wrap=wraps[sx] if sx == sy else 'repeat'))
+    return (materials, indices) if indices else ([], {})
 
 
 def regions(image, *, check=lambda: None, **kwargs):
@@ -130,13 +205,15 @@ def preview(image, asset, selection):
     files = mainfs.files(image, asset['root'])
     if not files or (asset['directory'], asset['file'], asset['offset']) not in files:
         raise formats.AssetError('The filesystem changed. Rescan ROM Explorer.')
-    parsed = geometry(mainfs.unpack(image, asset['offset']))
+    data = mainfs.unpack(image, asset['offset'])
+    materials, indices = _textures(data)
+    parsed = geometry(data, texture_indices=indices)
     if not parsed:
         raise formats.AssetError('The model changed. Rescan ROM Explorer.')
     vertices, surfaces = parsed
     edges = {tuple(sorted((s['indices'][i], s['indices'][(i+1)%3]))) for s in surfaces for i in range(3)}
     return dict(media='model', vertices=vertices, triangles=len(surfaces), edges=sorted(edges),
-                points=sorted({i for s in surfaces for i in s['indices']}), surfaces=surfaces, materials=[],
+                points=sorted({i for s in surfaces for i in s['indices']}), surfaces=surfaces, materials=materials,
                 details=dict(format='FORM local geometry', vertices=len(vertices), triangles=len(surfaces)),
-                note='Local geometry with available face and vertex colors; object transforms, textures and animation are separate.',
+                note='Local geometry with available colors and textures; object transforms and animation are separate.',
                 settings=asset['preview_settings'])

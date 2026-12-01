@@ -1,10 +1,12 @@
 """FORM geometry must stay bounded by its filesystem and chunk headers."""
+import base64
 import struct
 
 from decompassets import n64
 from decompassets.n64 import mainfs_models
 
-from .test_mainfs import filesystem, form, lz
+from .test_mainfs import GREEN, RED, filesystem, form, lz
+from .test_rom_assets import pixels
 
 
 def model():
@@ -57,6 +59,43 @@ def test_missing_ambiguous_or_invalid_color_metadata_does_not_guess_colors():
                 colored_model(0x99), model()):
         _, surfaces = mainfs_models.geometry(raw)
         assert all(surface['colors'] == [[255, 255, 255, 255]]*3 for surface in surfaces)
+
+
+def textured_model(*, bitmap_id=12, attribute_id=12, wrap=(0x2d, 0x2e), duplicate=False, bad_size=False):
+    vertices = struct.pack('>HHf', 3, 0, 1.0)
+    vertices += b''.join(struct.pack('>hhhbbb', *xyz, 0, 0, 127)
+                         for xyz in ((0, 0, 0), (20, 0, 0), (0, 20, 0)))
+    faces = struct.pack('>HHI', 1, 0, 0) + b'\x16'
+    faces += b''.join(struct.pack('>Hhff', i, 0, float(i == 1), float(i == 2)) for i in range(3))
+    faces += struct.pack('>hhB', 0, 0, 0x36)
+    bitmap = struct.pack('>HHBHHH', bitmap_id, 0x128, 0, 4, 2, 7) + bytes(4) + struct.pack('>H', 8) + bytes([1, 0]*4)
+    attribute = bytearray(12)
+    struct.pack_into('>H', attribute, 0, 11 if bad_size else 10)
+    attribute[5:7] = bytes(wrap)
+    struct.pack_into('>H', attribute, 10, attribute_id)
+    chunks = [(b'VTX1', vertices), (b'FAC1', faces), (b'PAL1', struct.pack('>HH', 7, 2)+GREEN+RED),
+              (b'BMP1', bitmap), (b'ATR1', struct.pack('>H', 1)+attribute)]
+    if duplicate:
+        chunks.append((b'BMP1', bitmap))
+    return form(chunks)
+
+
+def test_model_faces_bind_embedded_texture_and_axis_wraps():
+    raw = textured_model()
+    image = bytes(0x40) + filesystem([[(1, raw, lz(raw))], []]) + bytes(8)
+    asset = next(a for a in n64.regions(image) if a.get('layout') == mainfs_models.LAYOUT)
+    shown = n64.preview(image, asset, {})
+    assert shown['surfaces'][0]['material'] == 1
+    material = shown['materials'][1]
+    assert (material['wrap_s'], material['wrap_t']) == ('repeat', 'clamp')
+    rgba = pixels(base64.b64decode(material['image'].split(',')[1]))
+    assert rgba[:8] == bytes([255, 0, 0, 255, 0, 255, 0, 255])
+
+
+def test_ambiguous_or_unbounded_texture_links_stay_untextured():
+    for raw in (textured_model(attribute_id=99), textured_model(duplicate=True), textured_model(bad_size=True),
+                textured_model(wrap=(0x2d, 0xff))):
+        assert mainfs_models._textures(raw) == ([], {})
 
 
 def test_rejects_truncated_or_invalid_faces():
