@@ -692,6 +692,44 @@ def _file_relative_tables(image, candidates, check):
     return found
 
 
+def _interleaved_s1_tables(image, candidates, check):
+    """Repeated controls, a complete MIDI directory, then their sample table."""
+    from . import standard_midi
+
+    found = {}
+    for offset, relocated in candidates:
+        if relocated:
+            continue
+        check()
+        try:
+            info = bank(image, offset, check=check)
+        except BankError:
+            continue
+        end = offset + info['size']
+        directory = end + 8
+        if image[end:directory] != bytes(8) or image[directory:directory+2] != b'S1':
+            continue
+        if directory + 12 > len(image):
+            continue
+        count, relative, size = struct.unpack_from('>HII', image, directory+2)
+        start = directory + relative
+        if count != 1 or relative != 12 or not 22 < size <= 256*1024 or start+size > len(image):
+            continue
+        score = standard_midi.sequence(image[start:start+size])
+        if not score or not any(event.status & 0xf0 == 0x90 and event.duration for event in score[1]):
+            continue
+        base = (start + size + 7) & ~7
+        if any(image[start+size:base]):
+            continue
+        info['corroborated'] = True
+        if len(info['samples']) < 2 or not _fits(image, info, base, [MAX_HEADER_CHECKS], check):
+            continue
+        length = max(sample['relative_offset']+sample['size'] for sample in info['samples'])
+        found[offset] = (end, base, base + length)
+    # A repeated layout independently corroborates the sequence-to-wave boundary.
+    return found if len(found) >= 2 else {}
+
+
 def regions(image, *, context=None, check=lambda: None, progress=lambda _: None):
     context=context or {};tables=loader_tables(image,context,check=check);results=[];budget=[MAX_HEADER_CHECKS]
     uv_tables = _uv_tables(image, check)
@@ -699,6 +737,7 @@ def regions(image, *, context=None, check=lambda: None, progress=lambda _: None)
     file_relative = _file_relative_tables(image, candidates, check)
     parallel = _parallel_tables(image, candidates, check)
     records = _adjacent_control_records(image, candidates, check)
+    interleaved = _interleaved_s1_tables(image, candidates, check)
     named = _named_audio_records(image, candidates, check)
     directory = _offset_directory_tables(image, check)
     from .fat_textures import file_tables
@@ -736,7 +775,8 @@ def regions(image, *, context=None, check=lambda: None, progress=lambda _: None)
         static_refs = loader_refs.copy()
         loader_refs.update(matched)
         sample_directory = _following_sample_directory(image, info) if not relocated else None
-        partition = named.get(offset) or parallel.get(offset) or directory.get(offset) or records.get(offset) or _uncached_tables(image, info, check)
+        partition = (named.get(offset) or parallel.get(offset) or directory.get(offset) or records.get(offset)
+                     or interleaved.get(offset) or _uncached_tables(image, info, check))
         if sample_directory:
             _, base, offsets = sample_directory
             partition = (offset+info['size'], base, base+offsets[-1])
@@ -805,6 +845,7 @@ def regions(image, *, context=None, check=lambda: None, progress=lambda _: None)
                  'Adjacent named records pair bounded control and sample payloads.' if offset in named else
                  'A checked cartridge directory pairs bounded control and sample ranges.' if offset in directory else
                  'Consecutive cartridge records pair control extents with following sample tables.' if offset in records else
+                 'Repeated complete MIDI directories separate the controls from validated sample tables.' if offset in interleaved else
                  'Repeated cartridge addresses pair the controls with the preceding sample table.' if partition and not sample_directory and offset not in parallel else
                  'The following offset directory bounds every sample in the control graph.' if sample_directory else
                  'Parallel cartridge tables pair bounded control ranges with sample-table starts.' if partition else
@@ -820,7 +861,7 @@ def regions(image, *, context=None, check=lambda: None, progress=lambda _: None)
         if partition and not uv:
             common['table_layout'] = ('sample-directory' if sample_directory else
                                       'named-records' if offset in named else
-                                      'offset-directory' if offset in directory else 'parallel')
+                                      'offset-directory' if offset in directory else 'interleaved-midi' if offset in interleaved else 'parallel')
         results.append(dict(offset=offset,size=info['size'],kind='audio',label='N64 sound-bank controls',confidence='validated',
                             reason=reason,preview_settings=dict(format='auto',source='rom',offset=offset),samples=samples,**common))
         seen=set()
