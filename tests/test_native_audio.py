@@ -670,3 +670,27 @@ def test_partial_samples_skip_only_invalid_loop():
     parsed = audio.bank(image, 128, sample_only=True, partial_samples=True)
     assert len(parsed['samples']) == 1
     assert parsed['samples'][0]['relative_offset'] == 40
+
+
+def test_aligned_control_can_have_an_extra_zero_block_before_samples():
+    source, _, base = fixture()
+    # Shift the whole bank so its control ends at a 32-byte boundary.
+    source = bytes(16) + source
+    base += 16
+    assert base % 32 == 0
+    source = bytearray(source[:base] + bytes(256))
+    struct.pack_into('>I', source, 144+256+4, 90)
+    struct.pack_into('>II', source, 144+280, 160, 90)
+    source[base:base+90] = bytes([0] + [0x11]*8)*10
+    source[base+160:base+250] = bytes([0] + [0x22]*8)*10
+    source = bytes(source)
+    image = source[:base] + bytes(16) + source[base:]
+    found = audio.regions(image)
+    bank = next(row for row in found if row['offset'] == 144)
+    assert bank['table_offset'] == base + 16
+    assert bank['table_confidence'] == 'tentative'
+    assert any(wav(audio.preview(image, bank, {}))[1])
+    # Silence makes several placements equally plausible and must stay unresolved.
+    ambiguous = source[:base] + bytes(80 + len(source)-base)
+    bank = next(row for row in audio.regions(ambiguous) if row['offset'] == 144)
+    assert bank['audio_kind'] == 'unresolved bank'
