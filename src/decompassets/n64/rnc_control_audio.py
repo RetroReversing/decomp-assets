@@ -5,19 +5,43 @@ from .. import formats, rnc
 from . import audio
 
 LAYOUT = 'rnc-control-samples'
-_MAGIC = re.compile(b'RNC[\x01\x02]')
+_MAGIC = re.compile(b'RN[CX][\x01\x02]')
+_STREAMS = 8  # most streams one control bank may be split across
+_GAP = 16  # zero padding allowed between those streams
 _LIMIT = 1024 * 1024
 _ZERO = bytes(6)
 
 
+def _next_stream(image, at):
+    """Offset of a stream that follows at, after at most _GAP zero bytes, or None."""
+    end = min(len(image), at+_GAP)
+    while at < end and image[at] == 0 and not _MAGIC.match(image, at):at += 1
+    return at if _MAGIC.match(image, at) else None
+
+
 def _control(image, offset, check):
+    # A game may split one control bank across consecutive 16 KiB streams (an N64
+    # game with two banks of 27,600 and 18,904 bytes): the first stream alone is a
+    # truncated bank, so the following streams are joined until the bank checks.
     try:
         data, packed = rnc.unpack_at(image, offset, max_output=_LIMIT, max_packed=_LIMIT)
-        if data[:2] != b'B1':return None
-        info = audio.bank(data, 0, sample_only=True, partial_samples=True, check=check)
-    except (rnc.RncError, audio.BankError):
+    except rnc.RncError:
         return None
-    return data, packed, info
+    if data[:2] != b'B1':return None
+    for _ in range(_STREAMS):
+        try:
+            return data, packed, audio.bank(data, 0, sample_only=True, partial_samples=True, check=check)
+        except audio.BankError:
+            pass
+        following = _next_stream(image, offset+packed)
+        if following is None:return None
+        try:
+            more, size = rnc.unpack_at(image, following, max_output=_LIMIT, max_packed=_LIMIT)
+        except rnc.RncError:
+            return None
+        if len(data)+len(more) > _LIMIT:return None
+        data += more; packed = following+size-offset
+    return None
 
 
 def _wave_table(image, end, info, check):
@@ -42,8 +66,11 @@ def _wave_table(image, end, info, check):
         # Keep only individually checked frames; the padding independently fixes
         # the table, and many complete samples must corroborate it.
         budget = [audio.MAX_HEADER_CHECKS]
+        # Blank filler fits every frame check as silence (an N64 game's ROM tail matched a
+        # 78-sound table at thousands of offsets), so an all-zero sample is no evidence.
         valid = [sample for sample in info['samples']
-                 if audio._fits(image, dict(offset=0, size=0, samples=[sample]), base, budget, check)]
+                 if any(image[base+sample['relative_offset']:base+sample['relative_offset']+sample['size']])
+                 and audio._fits(image, dict(offset=0, size=0, samples=[sample]), base, budget, check)]
         if len(valid) >= 32 and len(valid)*2 >= len(info['samples']):
             matches.append((base, valid))
             if len(matches)>1:return None
