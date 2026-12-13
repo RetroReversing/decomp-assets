@@ -197,13 +197,13 @@ def regions(image,*,known=(),check=lambda:None,progress=lambda _:None):
             if identity is not None:info['resource_id']=identity
             claimed.add(lo)
             result.append(descriptor(lo,hi-lo,category,path,info,start,compression))
-    # Standalone RNC streams also get checked extents. A directory is not required
+    # Standalone RNC streams (and RNX, the same format under another magic) also get checked extents. A directory is not required
     # to confirm compression; only the semantic directory roles require one.
     spans=sorted((a['offset'],a['offset']+a['size']) for a in [*known,*result])
     starts=[a for a,b in spans];ends=[]
     for a,b in spans:ends.append(max(b,ends[-1] if ends else 0))
     until=0
-    for index,match in enumerate(re.finditer(b'RNC[\x01\x02]',image)):
+    for index,match in enumerate(re.finditer(b'RN[CX][\x01\x02]',image)):
         if index>=MAX_ENTRIES or len(result)+len(existing)>=MAX_TABLES:break
         check();lo=match.start();at=bisect.bisect_right(starts,lo)-1
         if lo<until or at>=0 and lo<ends[at] or lo+18>len(image):continue
@@ -211,7 +211,7 @@ def regions(image,*,known=(),check=lambda:None,progress=lambda _:None):
         if not 0<size<=MAX_BYTES or not 2<=packed<=MAX_BYTES-18 or lo+18+packed>len(image):continue
         if expanded+size>MAX_EXPANDED:break
         expanded+=size
-        try:raw=(rnc.unpack if image[lo+3]==1 else rnc.unpack_m2)(image[lo:lo+18+packed],max_output=MAX_BYTES)
+        try:raw,_=rnc.unpack_at(image,lo,max_output=MAX_BYTES,max_packed=MAX_BYTES)
         except rnc.RncError:continue
         role='compressed data';info=dict(bytes=len(raw))
         if _looks_like_code(raw):
@@ -219,9 +219,9 @@ def regions(image,*,known=(),check=lambda:None,progress=lambda _:None):
             if match_at>=0:
                 role='packed program image';info['expanded_image_offset']=match_at
                 info['basis']='Exact decoded-byte match elsewhere in this analysis image; code-like MIPS contents.'
-        compression=dict(codec='RNC method '+str(image[lo+3]),packed_bytes=18+packed,expanded_bytes=size)
+        compression=dict(codec=image[lo:lo+3].decode()+' method '+str(image[lo+3]),packed_bytes=18+packed,expanded_bytes=size)
         asset=descriptor(lo,18+packed,role,'',info,None,compression);asset['kind']='compressed'
-        asset['reason']='Validated RNC extent, declared output size and both checksums. '+('Contents match an expanded copy; not every byte is an instruction.' if role=='packed program image' else 'Payload type is not established.')
+        asset['reason']='Validated '+image[lo:lo+3].decode()+' extent, declared output size and both checksums. '+('Contents match an expanded copy; not every byte is an instruction.' if role=='packed program image' else 'Payload type is not established.')
         result.append(asset);until=lo+18+packed
     return result
 

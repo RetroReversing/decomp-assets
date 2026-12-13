@@ -166,3 +166,10 @@ def test_final_control_byte_allows_prefetch_but_not_consumption_past_input():
         with pytest.raises(rnc.RncError):rnc.unpack(shortened)
     corrupted=bytearray(block);corrupted[-1]^=1
     with pytest.raises(rnc.RncError,match='packed checksum'):rnc.unpack(corrupted)
+
+
+def test_rnx_is_rnc_method_one_under_another_magic():
+    raw=b'rnx synthetic stream'*4;block=b'RNX'+literal_block(raw)[3:]
+    assert rnc.unpack_at(b'xx'+block,2)==(raw,len(block))
+    damaged=bytearray(block);damaged[-1]^=1
+    with pytest.raises(rnc.RncError):rnc.unpack_at(damaged,0)
