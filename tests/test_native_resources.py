@@ -92,3 +92,11 @@ def test_binary_header_checks_do_not_guess_music_or_demos_from_directory_slot():
     raw=fixture();root=resources.blocks(raw,(0,len(raw)),11);broken=bytearray(raw)
     struct.pack_into('>I',broken,root[10][0]+12,17)
     assert not any(a['resource_path'] for a in resources.regions(broken))
+
+
+def test_standalone_rnx_streams_are_checked_like_rnc():
+    raw=b'rnx payload bytes '*8;block=b'RNX'+literal_block(raw)[3:]
+    found=resources.regions(bytes(6)+block)
+    assert [(f['offset'],f['size'],f['compression']['codec']) for f in found]==[(6,len(block),'RNX method 1')]
+    assert found[0]['reason'].startswith('Validated RNX extent')
+    broken=bytearray(block);broken[-1]^=1;assert not resources.regions(bytes(broken))

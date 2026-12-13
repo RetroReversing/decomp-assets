@@ -156,11 +156,11 @@ def _method1_header(data, max_output):
 
 
 def unpack_at(image, offset, *, max_output=MAX_OUTPUT, max_packed=MAX_OUTPUT):
-    """Validate one RNC or ERZ block and return its decoded bytes and stored size."""
+    """Validate one RNC, ERZ or RNX block and return its decoded bytes and stored size."""
     if not 0 <= offset <= len(image)-HEADER_BYTES:
         raise RncError("truncated RNC header")
     magic = image[offset:offset+4]
-    if magic not in (b"RNC\1", b"RNC\2", b"ERZ\1", b"ERZ\2"):
+    if magic not in (b"RNC\1", b"RNC\2", b"ERZ\1", b"ERZ\2", b"RNX\1", b"RNX\2"):
         raise RncError("not an RNC block")
     size, packed = struct.unpack_from(">II", image, offset+4)
     extent = HEADER_BYTES+packed
@@ -168,8 +168,9 @@ def unpack_at(image, offset, *, max_output=MAX_OUTPUT, max_packed=MAX_OUTPUT):
         raise RncError("invalid RNC sizes")
     decoder = unpack if magic[3] == 1 else unpack_m2
     block = image[offset:offset+extent]
-    # ERZ uses the same header, token grammar and checksums under another magic.
-    if magic[:3] == b'ERZ':
+    # ERZ and RNX use the same header, token grammar and checksums under another magic.
+    # RNX: an N64 game's 689 data streams and its packed program all decode with both CRCs.
+    if magic[:3] in (b'ERZ', b'RNX'):
         block = b'RNC' + bytes(block[3:])
     return decoder(block, max_output=max_output), extent
 
