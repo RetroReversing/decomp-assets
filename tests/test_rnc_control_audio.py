@@ -83,3 +83,25 @@ def test_smaller_bank_needs_at_least_32_verified_samples():
     image, _ = cartridge(count=33)
     asset, = rnc_control_audio.regions(image)
     assert len(asset['samples']) == 32 and asset['unsupported_samples'] == 1
+
+
+def test_control_bank_split_across_consecutive_streams_is_joined():
+    image, base = cartridge()
+    ctl = rnc_control_audio.rnc.unpack_at(image, 0)[0]
+    half = len(ctl)//2
+    first = literal_block(ctl[:half]); second = b'RNX'+literal_block(ctl[half:])[3:]
+    prefix = first+bytes(2)+second
+    prefix += bytes((-len(prefix)) % 8)
+    split = prefix+image[base:]
+    asset, = rnc_control_audio.regions(split)
+    assert asset['table_offset'] == len(prefix) and asset['control_size'] == len(first)+2+len(second)
+    assert len(asset['samples']) == 63
+    assert not rnc_control_audio.regions(first+bytes(2)+split[len(first)+2+len(second):])
+
+
+def test_blank_filler_after_the_table_is_not_a_second_match():
+    # Blank filler fits every frame check as silence; only the real table may match.
+    image, base = cartridge()
+    other_data = b'\xff'*(len(image)-base)
+    asset, = rnc_control_audio.regions(image+other_data+bytes(len(image)-base+64))
+    assert asset['table_offset'] == base
