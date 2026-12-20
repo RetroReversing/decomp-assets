@@ -107,3 +107,35 @@ def test_rnx_chain_of_packed_code_keeps_its_expanded_copy():
     assert asset['compression']['expanded_bytes'] == len(code) + 4 and asset['size'] == len(stream)
     plain, = rnx.regions(stream)  # no expanded copy: an ordinary resource
     assert plain.get('resource_type') != 'packed program image'
+
+
+def test_rnx_file_directories_verify_every_file_and_one_chunk_streams_keep_their_end(monkeypatch):
+    first = bytes(range(256)) * 64
+    lone = b'short file'
+    chunk = page(lone, b'RNC\1')
+    files = [page(first, b'RNX\1') + page(b'tail', b'RNC\1') + b'END!', chunk + b'END!']
+    rows = []
+    at = 2 * rnx.ROW.size
+    for data, stored in ((first + b'tail', files[0]), (lone, files[1])):
+        rows.append(rnx.ROW.pack(at, len(data), sum(data)))
+        at += len(stored)
+    image = bytes(16) + b''.join(rows) + b''.join(files) + bytes(8)
+    directory, = rnx.directories(image)
+    assert (directory['offset'], directory['size'], directory['kind']) == (16, 24, 'pointer table')
+    assert [(e['offset'], e['decoded_size']) for e in directory['entries']] == [(40, len(first) + 4),
+                                                                                (40 + len(files[0]), len(lone))]
+    assert n64.preview(image, directory, {})['fields']['Files'] == 2
+    # A wrong byte sum, or a file that doesn't end where the next starts, is not a directory.
+    for bad in (rnx.ROW.pack(40 + len(files[0]), len(lone), sum(lone) + 1), rnx.ROW.pack(44 + len(files[0]), len(lone), sum(lone))):
+        assert rnx.directories(bytes(16) + rows[0] + bad + b''.join(files) + bytes(8)) == []
+    # Past the first files only the headers' sizes are read, and a wrong size still fails.
+    monkeypatch.setattr(rnx, 'SUMMED_FILES', 1)
+    assert len(rnx.directories(image)) == 1
+    wrong_size = rnx.ROW.pack(40 + len(files[0]), len(lone) + 1, sum(lone))
+    assert rnx.directories(bytes(16) + rows[0] + wrong_size + b''.join(files) + bytes(8)) == []
+    # Another recogniser's asset that is exactly the lone chunk takes its padding and END!.
+    exact = 18 + struct.unpack_from('>I', chunk, 8)[0]
+    asset, = rnx.terminate(image, [dict(offset=40 + len(files[0]), size=exact)])
+    assert asset['offset'] + asset['size'] == 16 + at
+    unclosed = image[:16 + at - 4] + b'END?' + bytes(8)
+    assert rnx.terminate(unclosed, [dict(offset=40 + len(files[0]), size=exact)])[0]['size'] == exact
