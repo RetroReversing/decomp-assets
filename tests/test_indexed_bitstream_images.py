@@ -72,3 +72,50 @@ def test_general_n64_scan_exposes_directory_image_without_runtime_capture():
     image, _ = fixture()
     assets = n64.regions(image)
     assert any(a.get('layout') == images.LAYOUT for a in assets)
+
+
+def test_file_directory_lists_every_file_and_refuses_a_table_that_does_not_add_up():
+    image, _ = fixture()
+    directory, *members = images.files(image)
+    assert directory['layout'] == images.FILE_DIRECTORY and directory['offset'] == 0 and directory['size'] == 4+4*28
+    assert directory['files'] == 3 and images.directory_preview(directory)['fields']['Files'] == 3
+    assert [(m['label'], m['kind'], m['member_storage']) for m in members] == [
+        ('screen.pal', 'data', 'stored'), ('screen.pic', 'compressed', 'packed'), ('tail.bin', 'data', 'stored')]
+    assert members[0]['offset'] == directory['size'] and members[-1]['offset']+members[-1]['size'] == len(image)
+    assert members[1]['expanded_size'] == 256*300 and 'preview_settings' not in members[1]
+    # A raw file that is not as long as the gap to the next file breaks the table.
+    changed = bytearray(image)
+    struct.pack_into('>I', changed, 4+28+24, 1000)
+    assert not images.files(bytes(changed))
+    # So does a packed file that no longer decodes to its listed size.
+    changed = bytearray(image)
+    struct.pack_into('>I', changed, 4+2*28+24, 256*300+1)
+    assert not images.files(bytes(changed))
+
+
+def test_file_directory_paths_follow_its_folders():
+    def record(name, kind, offset, size):
+        return name.encode().ljust(19, b'\0')+bytes([kind])+struct.pack('>II', offset, size)
+    start = 4+6*28
+    image = struct.pack('>I', 6)+record('ROOT', 0, 2, 0)+record('', 3, 0, 0)+record('songs', 0, 4, 0)
+    image += record('--------.---', 3, 0, 0)+record('a.txt', 1, start, 3)+record('b.bin', 1, start+3, 2)
+    image += b'abc\x01\x02'
+    _, first, second = images.files(image)
+    assert (first['archive_path'], first['kind']) == ('songs/a.txt', 'strings')
+    assert (second['archive_path'], second['kind']) == ('songs/b.bin', 'data')
+
+
+def test_packed_blocks_need_a_stream_that_decodes_to_their_size():
+    image, _ = fixture()
+    raw_size = 256*300
+    start = 4+4*28+1052
+    packed = image[start:-1]
+    block = bytes(16)+struct.pack('>II', raw_size, raw_size+0x1000)+packed+bytes(-len(packed) % 4)+b'\xff'*8
+    asset, = images.packed_blocks(block)
+    assert (asset['offset'], asset['expanded_size'], asset['memory_size']) == (16, raw_size, raw_size+0x1000)
+    assert asset['size'] == 8+(len(packed)+3)//4*4
+    assert images.directory_preview(asset)['fields']['Memory bytes'] == raw_size+0x1000
+    wrong = bytes(16)+struct.pack('>II', raw_size-1, raw_size+0x1000)+packed
+    assert not images.packed_blocks(wrong)
+    # The memory size can't be smaller than the decoded bytes.
+    assert not images.packed_blocks(bytes(16)+struct.pack('>II', raw_size, raw_size-1)+packed)

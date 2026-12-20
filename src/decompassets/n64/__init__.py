@@ -46,6 +46,7 @@
 - rnx.py: chained pages (byte-sum or RNC CRCs, with FILL pages) and checked resource payloads or packed programs;
   the file directories in front of them, and the END! that closes a one-chunk stream.
 - lz_standard_midi.py: S1 song directories of LZ-packed Standard MIDI files.
+- standard_midi_banks.py: S1 sequence banks of plain Standard MIDI files.
 - lz_directory_models.py: local F3DEX2 geometry and LODs in indexed LZ object banks.
 - lz_texture_directories.py: named textures and RDP strips inside indexed LZ banks.
 - packed_tim.py: TIM sprites in adaptive Huffman-compressed BAM3 banks.
@@ -311,6 +312,9 @@ def regions(image, *, context=None, **kwargs):
     from . import indexed_bitstream_images, indexed_bitstream_models, indexed_lzw_models
     known.extend(indexed_bitstream_images.regions(image, [], check=kwargs.get('check', lambda: None), require_capture=False))
     known.extend(indexed_bitstream_models.regions(image, **kwargs))
+    check = kwargs.get('check', lambda: None)
+    known.extend(indexed_bitstream_images.files(image, check=check))
+    known.extend(indexed_bitstream_images.packed_blocks(image, check=check))
     known.extend(indexed_lzw_models.regions(image, **kwargs))
     known.extend(indexed_deflate_models.regions(image, **kwargs))
     known.extend(indexed_be_textures.regions(image, **kwargs))
@@ -539,6 +543,8 @@ def regions(image, *, context=None, **kwargs):
     known.extend(named_record_midi.regions(image,sound_banks=sound_banks,**kwargs))
     known.extend(uso_audio.regions(image,**kwargs))
     known.extend(rnx.directories(image,**kwargs))
+    from . import standard_midi_banks
+    known.extend(standard_midi_banks.regions(image,**kwargs))
     assets=known+resources.regions(image,known=known,**kwargs)
     native_scene.link(assets)
     dialogue_links.link(image,assets,kwargs.get('check',lambda:None))
@@ -1087,6 +1093,10 @@ def preview(data, asset, selection):
     if asset.get('layout') == runtime_burp_models.LAYOUT:return runtime_burp_models.preview(data,asset,selection)
     from . import indexed_bitstream_images
     if asset.get('layout') == indexed_bitstream_images.LAYOUT:return indexed_bitstream_images.preview(data,asset,selection)
+    if asset.get('layout') in (indexed_bitstream_images.FILE_DIRECTORY, indexed_bitstream_images.PACKED_BLOCK):
+        return indexed_bitstream_images.directory_preview(asset)
+    from . import standard_midi_banks
+    if asset.get('layout') == standard_midi_banks.LAYOUT:return standard_midi_banks.preview(asset)
     from . import indexed_bitstream_models
     if asset.get('layout') == indexed_bitstream_models.LAYOUT:return indexed_bitstream_models.preview(data,asset,selection)
     from . import indexed_lzw_models
