@@ -43,7 +43,8 @@
 - reloc_files.py: textures and sprites in a table of relocatable files, some VPK0-packed (vpk0.py).
 - uv_models.py: local geometry from UVMD models.
 - uv_textures.py: textures in a UV filesystem of FORM files, drawn by each file's own display list.
-- rnx.py: chained pages (byte-sum or RNC CRCs, with FILL pages) and checked resource payloads or packed programs.
+- rnx.py: chained pages (byte-sum or RNC CRCs, with FILL pages) and checked resource payloads or packed programs;
+  the file directories in front of them, and the END! that closes a one-chunk stream.
 - lz_standard_midi.py: S1 song directories of LZ-packed Standard MIDI files.
 - lz_directory_models.py: local F3DEX2 geometry and LODs in indexed LZ object banks.
 - lz_texture_directories.py: named textures and RDP strips inside indexed LZ banks.
@@ -537,11 +538,13 @@ def regions(image, *, context=None, **kwargs):
     known.extend(lz_standard_midi.regions(image,sound_banks=sound_banks,**kwargs))
     known.extend(named_record_midi.regions(image,sound_banks=sound_banks,**kwargs))
     known.extend(uso_audio.regions(image,**kwargs))
+    known.extend(rnx.directories(image,**kwargs))
     assets=known+resources.regions(image,known=known,**kwargs)
     native_scene.link(assets)
     dialogue_links.link(image,assets,kwargs.get('check',lambda:None))
     emsh_links.link(image,assets,kwargs.get('check',lambda:None))
-    return assets+fonts.regions(image,context=context,known=assets,**kwargs)
+    # Last, so the generic RNC streams resources.py names take their END! too.
+    return rnx.terminate(image,assets+fonts.regions(image,context=context,known=assets,**kwargs))
 
 
 def preview(data, asset, selection):
@@ -1113,6 +1116,7 @@ def preview(data, asset, selection):
     if asset.get('layout')=='archived-pd3v-model':return archived_models.preview(data,asset,selection)
     if asset.get('layout')=='rnx-ci4-atlas':return rnx_atlas.preview(data,asset,selection)
     if asset.get('layout')=='rnx-stream':return rnx.preview(data,asset)
+    if asset.get('layout')=='rnx-directory':return rnx.directory_preview(asset)
     if asset.get('layout')=='scene-records':return scene_records.preview(data,asset,selection)
     if asset.get('layout')=='dialogue-script':return dialogue.preview(data,asset,selection)
     if asset.get('audio_kind')=='dean stream':return dean_audio.preview(data,asset,selection)
