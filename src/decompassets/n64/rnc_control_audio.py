@@ -1,4 +1,5 @@
 """Partial order-2 sample banks with compressed controls and independently checked wave padding."""
+import bisect
 import re
 
 from .. import formats, rnc
@@ -10,6 +11,27 @@ _STREAMS = 8  # most streams one control bank may be split across
 _GAP = 16  # zero padding allowed between those streams
 _LIMIT = 1024 * 1024
 _ZERO = bytes(6)
+
+
+class _Blank:
+    """Whether a span of the image is all zero bytes.
+
+    any() over each sample's bytes took two minutes on a 9 MiB N64 image, and even a C-level count took 20 s: the
+    bases inside long zero stretches pass the padding probes and recount every sample. A blank span of _RUN bytes
+    or more lies inside one maximal zero run of at least _RUN, so those runs, found once, answer it by bisection.
+    """
+    _RUN = 64
+
+    def __init__(self, image):
+        self.image = image
+        self.runs = [(m.start(), m.end()) for m in re.finditer(rb'\x00{%d,}' % self._RUN, image)]
+        self.starts = [start for start, _ in self.runs]
+
+    def __call__(self, at, size):
+        if size < self._RUN:
+            return bytes(self.image[at:at+size]).count(0) == size
+        i = bisect.bisect_right(self.starts, at)-1
+        return i >= 0 and self.runs[i][1] >= at+size
 
 
 def _next_stream(image, at):
@@ -58,10 +80,11 @@ def _wave_table(image, end, info, check):
     count = min(12, len(probes))
     probes = [probes[i*len(probes)//count] for i in range(count)]
     matches = []
+    blank = _Blank(image)
     for base in range((end+7)&~7, len(image)-span+1, 8):
         if not base & 0xffff:check()
         if not all(image[base+p:base+p+6] == _ZERO for p in probes):continue
-        if any(any(image[base+p:base+p+size]) for p,size in gaps):continue
+        if not all(blank(base+p, size) for p,size in gaps):continue
         # Some sound records use another frame encoding despite a familiar book.
         # Keep only individually checked frames; the padding independently fixes
         # the table, and many complete samples must corroborate it.
@@ -69,7 +92,7 @@ def _wave_table(image, end, info, check):
         # Blank filler fits every frame check as silence (an N64 game's ROM tail matched a
         # 78-sound table at thousands of offsets), so an all-zero sample is no evidence.
         valid = [sample for sample in info['samples']
-                 if any(image[base+sample['relative_offset']:base+sample['relative_offset']+sample['size']])
+                 if not blank(base+sample['relative_offset'], sample['size'])
                  and audio._fits(image, dict(offset=0, size=0, samples=[sample]), base, budget, check)]
         if len(valid) >= 32 and len(valid)*2 >= len(info['samples']):
             matches.append((base, valid))
@@ -92,16 +115,26 @@ def regions(image, *, check=lambda: None, **kwargs):
         supported = {(sample['relative_offset'], sample['size']) for sample in samples}
         reason = ('A checksum-verified compressed control bank and unique zero-padded wave table agree on every '
                   'supported ADPCM frame. Other samples need further validation.')
-        result.append(dict(offset=at, size=packed, kind='audio', media='audio', audio_kind='sample bank',
-                           layout=LAYOUT, label='Compressed control sample bank', confidence='validated',
-                           reason=reason, samples=samples, table_offset=wave, control_size=packed,
+        common = dict(kind='audio', media='audio', audio_kind='sample bank', layout=LAYOUT, confidence='validated',
+                      reason=reason, table_offset=wave, bank_offset=at, control_size=packed)
+        result.append(dict(offset=at, size=packed, label='Compressed control sample bank', samples=samples,
                            unsupported_samples=len(set(info['extents'])-supported),
-                           preview_settings=dict(format='auto', source='rom', offset=at)))
+                           preview_settings=dict(format='auto', source='rom', offset=at), **common))
+        # The wave table is raw cartridge data the compressed controls point into: without a region per sample its
+        # megabytes stay unexplained (an N64 game's two banks left 2.4 MB of a ROM map unknown), as audio.py does.
+        seen = set()
+        for sample in samples:
+            if (sample['offset'], sample['size']) in seen:continue
+            seen.add((sample['offset'], sample['size']))
+            result.append(dict(offset=sample['offset'], size=sample['size'], label=sample['codec']+' sample',
+                               samples=[sample], preview_settings=dict(format='auto', source='rom', offset=sample['offset']),
+                               **common))
     return result
 
 
 def preview(image, asset, selection):
-    control = _control(image, asset['offset'], lambda: None)
+    # A sample's own region names its bank; the bank's region is the bank.
+    control = _control(image, asset.get('bank_offset', asset['offset']), lambda: None)
     if control is None or control[1] != asset['control_size']:
         raise formats.AssetError('The compressed sample bank changed. Rescan ROM Explorer.')
     return audio.preview(image, asset, selection, book_image=control[0])

@@ -64,3 +64,46 @@ def test_dean_requires_agreeing_directory_and_stream_metadata():
     corrupt[-5] ^= 1
     assert not dean_audio.regions(corrupt)
     assert not dean_audio.regions(record)
+
+
+def crc_page(data, tag):
+    from .test_rnc import literal_block
+    packed = tag + literal_block(data)[4:]
+    return packed + bytes(-len(packed) % 8)
+
+
+def test_rnx_chains_with_rnc_crcs_and_fill_pages_decode_whole():
+    # An N64 game keeps RNC's two CRCs in each 16 KiB page and inserts FILL pages: the byte-sum
+    # check rejected all 689 of its pages, leaving them for the per-page scan without their FILL or END!.
+    first = bytes(range(256)) * 64
+    last = b'tail'
+    fill = b'FILL' + struct.pack('>HBB', rnx.PAGE, 0, 0)
+    stream = crc_page(first, b'RNX\1') + fill + crc_page(last, b'RNC\1') + b'END!'
+    assert rnx.unpack(stream) == (first + bytes(rnx.PAGE) + last, len(stream))
+    asset, = rnx.regions(bytes(8) + stream)
+    assert (asset['offset'], asset['size'], asset['decoded_size']) == (8, len(stream), len(first) + rnx.PAGE + 4)
+    damaged = bytearray(stream)
+    damaged[30] ^= 1
+    with pytest.raises(rnc.RncError):
+        rnx.unpack(damaged)
+
+
+def test_one_rnx_chain_keeps_one_checksum():
+    first = bytes(range(256)) * 64
+    mixed = page(first, b'RNX\1') + crc_page(b'tail', b'RNC\1') + b'END!'
+    with pytest.raises(rnc.RncError):
+        rnx.unpack(mixed)
+
+
+def test_rnx_chain_of_packed_code_keeps_its_expanded_copy():
+    # A game's program is one RNX chain, expanded after the cartridge in the analysis image: fonts.py maps glyph
+    # tables through that copy, so the chain stays a 'packed program image' like its pages were.
+    code = (struct.pack('>II', 0x03E00008, 0x27BDFFE8) * 2048)[:rnx.PAGE]
+    stream = crc_page(code, b'RNX\1') + crc_page(b'tail', b'RNC\1') + b'END!'
+    image = stream + code + b'tail'
+    asset, = rnx.regions(image)
+    assert asset['resource_type'] == 'packed program image' and asset['kind'] == 'compressed'
+    assert asset['resource_fields']['expanded_image_offset'] == len(stream)
+    assert asset['compression']['expanded_bytes'] == len(code) + 4 and asset['size'] == len(stream)
+    plain, = rnx.regions(stream)  # no expanded copy: an ordinary resource
+    assert plain.get('resource_type') != 'packed program image'

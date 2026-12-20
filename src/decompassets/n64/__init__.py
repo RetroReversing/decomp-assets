@@ -43,7 +43,7 @@
 - reloc_files.py: textures and sprites in a table of relocatable files, some VPK0-packed (vpk0.py).
 - uv_models.py: local geometry from UVMD models.
 - uv_textures.py: textures in a UV filesystem of FORM files, drawn by each file's own display list.
-- rnx.py: chained byte-sum pages and checked resource payloads.
+- rnx.py: chained pages (byte-sum or RNC CRCs, with FILL pages) and checked resource payloads or packed programs.
 - lz_standard_midi.py: S1 song directories of LZ-packed Standard MIDI files.
 - lz_directory_models.py: local F3DEX2 geometry and LODs in indexed LZ object banks.
 - lz_texture_directories.py: named textures and RDP strips inside indexed LZ banks.
@@ -52,7 +52,7 @@
 - dean_audio.py: DEAN stream directories and audio metadata.
 - audio.py: libultra B1 sound banks, their sample tables and mono VADPCM previews.
 - bk_audio.py: bounded instrument banks with file-relative VADPCM samples.
-- rnc_control_audio.py: checked compressed controls and a uniquely corroborated sample table.
+- rnc_control_audio.py: checked compressed controls and a uniquely corroborated sample table, one region per sample.
 - ptr_audio.py: libmus PtrTablesV2 banks, marked wave tables and sequences.
 - rnc_meshes.py: EMsh polygon tables and delta-encoded positions in byte-sum RNC blocks.
 - models.py: indexed geometry with byte-plane vertices and cache-relative polygons.
