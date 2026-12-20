@@ -718,11 +718,14 @@ def _interleaved_s1_tables(image, candidates, check):
         score = standard_midi.sequence(image[start:start+size])
         if not score or not any(event.status & 0xf0 == 0x90 and event.duration for event in score[1]):
             continue
-        base = (start + size + 7) & ~7
-        if any(image[start+size:base]):
-            continue
+        # Most tables start on the next eight-byte boundary; a 16 MB racing game's start where the MIDI file ends.
+        aligned = (start + size + 7) & ~7
         info['corroborated'] = True
-        if len(info['samples']) < 2 or not _fits(image, info, base, [MAX_HEADER_CHECKS], check):
+        if len(info['samples']) < 2:
+            continue
+        base = next((at for at in dict.fromkeys((aligned, start + size)) if not any(image[start+size:at])
+                     and _fits(image, info, at, [MAX_HEADER_CHECKS], check)), None)
+        if base is None:
             continue
         length = max(sample['relative_offset']+sample['size'] for sample in info['samples'])
         found[offset] = (end, base, base + length)

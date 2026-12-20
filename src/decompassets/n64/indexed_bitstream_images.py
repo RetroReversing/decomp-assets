@@ -1,5 +1,6 @@
 """Indexed resource images backed by a complete captured decoded image."""
 import hashlib
+import re
 import struct
 
 from .. import formats
@@ -8,8 +9,11 @@ LAYOUT = 'indexed-bitstream-image'
 _MAX_OUTPUT = 8 * 1024 * 1024
 
 
-def unpack(data, size):
-    """Decode a bounded MSB-first literal and sliding-window bitstream."""
+def unpack(data, size, *, used=False):
+    """Decode a bounded MSB-first literal and sliding-window bitstream.
+
+    With used, return (decoded bytes, bytes of data the stream took) instead: a stream has no length of its own.
+    """
     if not 0 < size <= _MAX_OUTPUT:
         return None
     pos = 0
@@ -36,7 +40,9 @@ def unpack(data, size):
             else:
                 distance = bits(distance_bits)
                 if not distance:
-                    return bytes(out) if len(out) == size else None
+                    if len(out) != size:
+                        return None
+                    return (bytes(out), (pos+7)//8) if used else bytes(out)
                 count = bits(length_bits)+minimum
                 if distance > len(out) or len(out)+count > size:
                     return None
@@ -78,6 +84,122 @@ def directories(image, check=lambda: None):
             files.sort(key=lambda item: item[2])
             if len(files) >= 2 and files[0][2] == 4+28*count:
                 yield base, files
+
+
+FILE_DIRECTORY = 'indexed-file-directory'
+PACKED_BLOCK = 'indexed-packed-block'
+DECODED_FILES = 4  # the smallest packed files decoded in full; the rest are checked by their codec header
+_ROW = 28
+_TEXT = frozenset(range(32, 127)) | {9, 10, 13}
+_BLOCK = re.compile(rb'\0[\0-\x7f]..\0[\0-\x7f]..[\x08-\x18][\x00-\x10]', re.S)
+
+
+def _paths(image, base, count):
+    """Each file's path by its offset: a folder row (kind 0) gives its first child's index, and a kind-3 row ends a list."""
+    paths, seen, pending = {}, set(), [(0, '')]
+    while pending:
+        index, folder = pending.pop()
+        for i in range(index, count):
+            at = base+4+_ROW*i
+            name = image[at:at+19].split(b'\0', 1)[0].decode('ascii')
+            kind, child = image[at+19], int.from_bytes(image[at+20:at+24], 'big')
+            if kind == 3 or i in seen:
+                break
+            seen.add(i)
+            if kind in (1, 2):
+                paths[child] = folder+name
+            elif kind == 0 and i < child < count:
+                pending.append((child, '' if name == 'ROOT' and not folder else folder+name+'/'))
+    return paths
+
+
+def files(image, *, check=lambda: None):
+    """Each ROOT file directory's table, and a region for every file it lists.
+
+    A 16 MB N64 racing game keeps 1,658 files this way, 12.6 MB of its 16, of which the scan named only the models and
+    the two images it could decode: the rest were unknown bytes. The table proves itself: every raw file's size is the
+    gap to the next file, and the smallest packed files decode to exactly their listed sizes.
+    """
+    found = []
+    for base, listed in directories(image, check):
+        count = (listed[0][2]-4)//_ROW
+        rows = sorted((offset, name, kind, size) for name, kind, offset, size in listed)
+        ends = [following[0] for following in rows[1:]]
+        last_offset, _, last_kind, last_size = rows[-1]
+        if last_kind == 1:
+            ends.append(last_offset+last_size)
+        elif (decoded := unpack(image[base+last_offset:base+last_offset+_MAX_OUTPUT], last_size, used=True)):
+            ends.append(last_offset+decoded[1])
+        else:
+            ends.append(None)
+        packed = [(row, end) for row, end in zip(rows, ends) if row[2] == 2 and end is not None]
+        if (any(end is not None and kind == 1 and end-offset != size for (offset, _, kind, size), end in zip(rows, ends))
+                or any(not 1 <= image[base+offset] <= 24 or image[base+offset+1] > 16 for (offset, *_), _ in packed)
+                or any(unpack(image[base+offset:base+end], size) is None
+                       for (offset, _, _, size), end in sorted(packed, key=lambda item: item[0][3])[:DECODED_FILES])):
+            continue
+        paths = _paths(image, base, count)
+        found.append(dict(offset=base, size=4+_ROW*count, kind='pointer table', media='metadata', confidence='validated',
+                          layout=FILE_DIRECTORY, label='Resource file directory', files=len(rows),
+                          stored_bytes=sum(end-offset for (offset, *_), end in zip(rows, ends) if end is not None),
+                          expanded_bytes=sum(row[3] for row in rows),
+                          reason=f'{count} rows of names, folders and files: every raw file is as long as the gap to '
+                                 'the next file, and the smallest packed files decode to their listed sizes.',
+                          preview_settings=dict(format='auto', source='rom', offset=base)))
+        for (offset, name, kind, size), end in zip(rows, ends):
+            check()
+            if end is None:
+                continue
+            data = image[base+offset:base+end]
+            text = kind == 1 and data and all(byte in _TEXT for byte in data)
+            # No preview of their own: a model or image decoded from the same file keeps its label and preview.
+            found.append(dict(offset=base+offset, size=end-offset, label=name, archive_path=paths.get(offset, name),
+                              kind='compressed' if kind == 2 else 'strings' if text else 'data', expanded_size=size,
+                              confidence='validated', member_storage='packed' if kind == 2 else 'stored',
+                              reason=f'Listed in the resource file directory at {base:#x}: '
+                                     + (f'packed, {size:,} bytes when decoded.' if kind == 2 else f'stored, {size:,} bytes.')))
+    return found
+
+
+def packed_blocks(image, *, check=lambda: None):
+    """Streams in this codec behind a header of their decoded size and their size in memory.
+
+    The same 16 MB racing game keeps two program overlays (175 and 682 KB) this way after its file directory: its loader
+    reads both words, decodes the stream and clears the rest of the memory size. Only a stream that decodes to exactly
+    the first word counts.
+    """
+    found = []
+    for match in _BLOCK.finditer(image):
+        offset = match.start()
+        if offset % 4:
+            continue
+        expanded, memory = struct.unpack_from('>II', image, offset)
+        if not 4096 <= expanded <= memory <= _MAX_OUTPUT:
+            continue
+        check()
+        decoded = unpack(image[offset+8:offset+8+expanded+expanded//8+64], expanded, used=True)
+        if decoded is None:
+            continue
+        size = 8+(decoded[1]+3)//4*4
+        found.append(dict(offset=offset, size=size, kind='compressed', layout=PACKED_BLOCK, label='Packed block',
+                          confidence='validated', expanded_size=expanded, memory_size=memory,
+                          reason=f'Its decoded size ({expanded:,} bytes) and memory size ({memory:,} bytes), then a stream '
+                                 'that decodes to exactly that size. Memory beyond the decoded bytes is what a program '
+                                 'overlay clears for its zeroed data.',
+                          preview_settings=dict(format='auto', source='rom', offset=offset)))
+    return found
+
+
+def directory_preview(asset):
+    if asset['layout'] == PACKED_BLOCK:
+        return dict(media='metadata', title=asset['label'],
+                    fields={'Decoded bytes': asset['expanded_size'], 'Memory bytes': asset['memory_size'],
+                            'Stored bytes': asset['size']},
+                    note=asset['reason'], settings=asset['preview_settings'])
+    return dict(media='metadata', title=asset['label'],
+                fields={'Files': asset['files'], 'Stored bytes': asset['stored_bytes'],
+                        'Unpacked bytes': asset['expanded_bytes']},
+                note=asset['reason'], settings=asset['preview_settings'])
 
 
 def palette(data):
