@@ -8,9 +8,25 @@ from . import rnc_meshes, rnc_textures, rnx_atlas, scene_records
 
 MAGIC = re.compile(rb'RNX\x01|FILL')
 CODEC = 'RNX byte-sum stream'
+CODEC_CHAIN = 'RNX page chain'
 PAGE = 0x4000
 MAX_OUTPUT = formats.MAX_BYTES
 MAX_SCAN_OUTPUT = 128 * 1024 * 1024
+
+
+def _page(block, size, variant):
+    """Decode one page and name its checksum: a byte sum, or RNC's two CRCs (variant None tries both).
+
+    Two N64 games chain the same 16 KiB pages: one checks each page's output byte sum, the other (689 streams with
+    FILL pages, its sound banks among them) keeps RNC's packed and unpacked CRCs. A chain keeps one variant.
+    """
+    if variant in (None, 'sum'):
+        try:
+            return rnc.unpack_sum32(block, max_output=size), 'sum'
+        except rnc.RncError:
+            if variant:
+                raise
+    return rnc.unpack(block, max_output=size), 'crc'
 
 
 def unpack(image, offset=0, *, max_output=MAX_OUTPUT, check=lambda: None, charge=lambda _: None):
@@ -20,6 +36,7 @@ def unpack(image, offset=0, *, max_output=MAX_OUTPUT, check=lambda: None, charge
     cursor = offset
     chunks = []
     total = 0
+    variant = None
     limit = min(len(image), offset + formats.MAX_BYTES)
     while cursor + 8 <= limit:
         check()
@@ -46,7 +63,7 @@ def unpack(image, offset=0, *, max_output=MAX_OUTPUT, check=lambda: None, charge
         if tag == b'FILL':
             decoded = bytes((fill,)) * size
         else:
-            decoded = rnc.unpack_sum32(b'RNC\1' + image[cursor + 4:payload_end], max_output=size)
+            decoded, variant = _page(b'RNC\1' + bytes(image[cursor + 4:payload_end]), size, variant)
         chunks.append(decoded)
         cursor = following
         if image[cursor:cursor + 4] == b'END!' and cursor + 4 <= limit:
@@ -56,6 +73,27 @@ def unpack(image, offset=0, *, max_output=MAX_OUTPUT, check=lambda: None, charge
         if tag == b'RNC\1':
             break
     raise rnc.RncError('RNX stream has an invalid page boundary or is missing its END! marker.')
+
+
+def _program(image, data, offset, extent):
+    """A chain holding the game's packed code, as the per-page scan names it (resources.py), or None.
+
+    An N64 game's program is an RNX chain whose decoded bytes are also in the expanded analysis image. Its pages,
+    claimed one by one before chains decoded, were each a 'packed program image' that fonts.py maps back to the
+    expanded copy; the whole chain keeps that role and its copy's offset.
+    """
+    from .resources import _looks_like_code, descriptor
+    if not _looks_like_code(data):
+        return None
+    copy = image.find(data, offset + extent)
+    if copy < 0:
+        return None
+    info = dict(bytes=len(data), expanded_image_offset=copy,
+                basis='Exact decoded-byte match elsewhere in this analysis image; code-like MIPS contents.')
+    asset = descriptor(offset, extent, 'packed program image', '', info, None,
+                       dict(codec=CODEC_CHAIN, packed_bytes=extent, expanded_bytes=len(data)))
+    asset['kind'] = 'compressed'
+    return asset
 
 
 def regions(image, *, check=lambda: None, progress=lambda _: None):
@@ -80,7 +118,10 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
             continue
         covered = offset + extent
         items = rnc_textures.layout(data)
-        if items:
+        program = _program(image, data, offset, extent)
+        if program:
+            asset = program
+        elif items:
             asset = rnc_textures.asset(items, offset, extent)
         elif tiles := rnx_atlas.layout(data):
             asset = rnx_atlas.asset(tiles, offset, extent)

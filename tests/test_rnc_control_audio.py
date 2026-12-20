@@ -37,9 +37,16 @@ def cartridge(count=64):
     return prefix+wave_table, len(prefix)
 
 
+def _bank(image):
+    """The bank's own region; the rest of the result are its samples."""
+    banks = [a for a in rnc_control_audio.regions(image) if a['label'] == 'Compressed control sample bank']
+    assert len(banks) <= 1
+    return banks
+
+
 def test_compressed_control_finds_and_previews_only_supported_samples():
     image, base = cartridge()
-    asset, = rnc_control_audio.regions(image)
+    asset, = _bank(image)
     assert asset['table_offset'] == base
     assert len(asset['samples']) == 63 and asset['unsupported_samples'] == 1
     result = n64.preview(image, asset, {'sample': 0})
@@ -51,11 +58,11 @@ def test_compressed_control_finds_and_previews_only_supported_samples():
 
 def test_ambiguous_or_corrupted_wave_table_is_not_recognized():
     image, base = cartridge()
-    assert not rnc_control_audio.regions(image+bytes(6)+image[base:])
+    assert not _bank(image+bytes(6)+image[base:])
     broken = bytearray(image)
     broken[base+18] = 1
-    assert not rnc_control_audio.regions(broken)
-    assert not rnc_control_audio.regions(image[:20])
+    assert not _bank(broken)
+    assert not _bank(image[:20])
 
 
 def test_partial_banks_cannot_be_used_as_programs():
@@ -74,14 +81,14 @@ def test_invalid_sample_frames_are_excluded_from_an_otherwise_verified_bank():
     image, base = cartridge()
     broken = bytearray(image)
     broken[base] = 1  # Predictor 1 is outside this sample's one-entry book.
-    asset, = rnc_control_audio.regions(broken)
+    asset, = _bank(broken)
     assert len(asset['samples']) == 62 and asset['unsupported_samples'] == 2
     assert all(sample['offset'] != base for sample in asset['samples'])
 
 
 def test_smaller_bank_needs_at_least_32_verified_samples():
     image, _ = cartridge(count=33)
-    asset, = rnc_control_audio.regions(image)
+    asset, = _bank(image)
     assert len(asset['samples']) == 32 and asset['unsupported_samples'] == 1
 
 
@@ -93,15 +100,29 @@ def test_control_bank_split_across_consecutive_streams_is_joined():
     prefix = first+bytes(2)+second
     prefix += bytes((-len(prefix)) % 8)
     split = prefix+image[base:]
-    asset, = rnc_control_audio.regions(split)
+    asset, = _bank(split)
     assert asset['table_offset'] == len(prefix) and asset['control_size'] == len(first)+2+len(second)
     assert len(asset['samples']) == 63
-    assert not rnc_control_audio.regions(first+bytes(2)+split[len(first)+2+len(second):])
+    assert not _bank(first+bytes(2)+split[len(first)+2+len(second):])
 
 
 def test_blank_filler_after_the_table_is_not_a_second_match():
     # Blank filler fits every frame check as silence; only the real table may match.
     image, base = cartridge()
     other_data = b'\xff'*(len(image)-base)
-    asset, = rnc_control_audio.regions(image+other_data+bytes(len(image)-base+64))
+    asset, = _bank(image+other_data+bytes(len(image)-base+64))
     assert asset['table_offset'] == base
+
+
+def test_wave_table_samples_get_their_own_regions():
+    # The raw wave table is most of a bank's bytes: without a region per sample a ROM map leaves it unknown.
+    image, base = cartridge()
+    bank, *samples = rnc_control_audio.regions(image)
+    assert bank['label'] == 'Compressed control sample bank'
+    assert len(samples) == 63 and {s['label'] for s in samples} == {'N64 VADPCM sample'}
+    assert {(s['offset'], s['size']) for s in samples} == {(x['offset'], x['size']) for x in bank['samples']}
+    assert all(s['bank_offset'] == 0 and s['table_offset'] == base and s['kind'] == 'audio' for s in samples)
+    result = n64.preview(image, samples[0], {'sample': 0})
+    raw = base64.b64decode(result['data_url'].split(',')[1])
+    with wave.open(io.BytesIO(raw)) as wav:
+        assert any(wav.readframes(wav.getnframes()))
