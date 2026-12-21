@@ -173,3 +173,28 @@ def test_rnx_is_rnc_method_one_under_another_magic():
     assert rnc.unpack_at(b'xx'+block,2)==(raw,len(block))
     damaged=bytearray(block);damaged[-1]^=1
     with pytest.raises(rnc.RncError):rnc.unpack_at(damaged,0)
+
+
+def counted_chunked(output, chunk_bytes, tail=b''):
+    """A chunked stream that counts its chunks after the sizes; `tail` is the second stream its packed size includes."""
+    chunks = [literal_block(output[at:at + chunk_bytes])[18:] for at in range(0, len(output), chunk_bytes)]
+    payload = b''.join(chunk + bytes(len(chunk) & 1) for chunk in chunks) + tail
+    return (struct.pack(f'>4sIIHHBB{len(chunks)}H', b'RNC\x81', len(output), len(payload), len(chunks), 0,
+                        len(chunks) + 1, 0, *map(len, chunks)) + payload)
+
+
+@pytest.mark.parametrize('chunk_bytes', [0x1000, 0x2000])
+def test_checked_chunked_takes_its_chunk_count_and_extent_from_the_header(chunk_bytes):
+    output = bytes(range(256)) * 40
+    stream = counted_chunked(output, chunk_bytes, tail=b'second stream')
+    layout = rnc.checked_chunked(stream + b'after', 0)
+    assert layout['extent'] == len(stream) and layout['size'] == len(output)
+    assert rnc.unpack_chunked(stream, layout) == output
+    assert rnc.checked_chunked(stream[:-1], 0) is None  # the packed size runs past the image
+    miscounted = bytearray(stream)
+    miscounted[16] += 1
+    assert rnc.checked_chunked(bytes(miscounted), 0) is None
+    damaged = bytearray(stream)
+    last_start = rnc.checked_chunked(stream, 0)['chunks'][-1][0]
+    damaged[last_start] ^= 0xff
+    assert rnc.checked_chunked(bytes(damaged), 0) is None

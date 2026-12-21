@@ -100,3 +100,12 @@ def test_standalone_rnx_streams_are_checked_like_rnc():
     assert [(f['offset'],f['size'],f['compression']['codec']) for f in found]==[(6,len(block),'RNX method 1')]
     assert found[0]['reason'].startswith('Validated RNX extent')
     broken=bytearray(block);broken[-1]^=1;assert not resources.regions(bytes(broken))
+
+
+def test_standalone_chunked_rnc_streams_need_their_counted_chunks_to_decode():
+    from .test_rnc import counted_chunked
+    output=bytes(range(256))*48;block=counted_chunked(output,0x1000,tail=b'relocations')
+    found=resources.regions(bytes(10)+block+bytes(6))
+    assert [(f['offset'],f['size'],f['kind'],f['compression']['expanded_bytes']) for f in found]==[(10,len(block),'compressed',len(output))]
+    assert 'first and last decoded' in found[0]['reason']
+    broken=bytearray(block);broken[16]^=1;assert not resources.regions(bytes(broken))

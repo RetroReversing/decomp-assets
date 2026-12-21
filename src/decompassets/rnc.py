@@ -337,6 +337,34 @@ def chunked(image: bytes, offset: int, *, chunk_bytes: int = CHUNK_BYTES) -> dic
     return layout
 
 
+def checked_chunked(image: bytes, offset: int, *, check=lambda: None) -> dict | None:
+    """A chunked stream that names its own chunk count, or None; its layout gains `extent`, the bytes it stores.
+
+    Some chunked streams count their chunks in the word after the sizes, cut their output into 4 or 8 KB chunks and
+    store a second stream after the chunks, which their packed size includes: the header, the chunk table and the
+    packed size are the stream's extent. Both the first and the last chunk must decode."""
+    if image[offset:offset+4] != b"RNC\x81" or offset + HEADER_BYTES > len(image):
+        return None
+    packed, count = struct.unpack_from(">IH", image, offset + 8)
+    if image[offset+16] != (count + 1) & 0xff:
+        return None
+    for chunk_bytes in (CHUNK_BYTES, 2 * CHUNK_BYTES):
+        layout = chunked(image, offset, chunk_bytes=chunk_bytes)
+        if not layout or len(layout["chunks"]) != count:
+            continue
+        extent = HEADER_BYTES + 2*count + packed
+        if layout["end"] > offset + extent or offset + extent > len(image):
+            return None
+        size = layout["size"]
+        try:
+            unpack_chunked(image, layout, 0, min(size, chunk_bytes), check=check)
+            unpack_chunked(image, layout, (size - 1) // chunk_bytes * chunk_bytes, size, check=check)
+        except RncError:
+            return None
+        return dict(layout, extent=extent)
+    return None
+
+
 def unpack_chunked(image: bytes, layout: dict, start: int = 0, end: int | None = None, *, check=lambda: None) -> bytes:
     """Output bytes `start` to `end` of a chunked stream, decoding only the chunks that hold them."""
     end = layout["size"] if end is None else end
