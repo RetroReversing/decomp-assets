@@ -223,6 +223,20 @@ def regions(image,*,known=(),check=lambda:None,progress=lambda _:None):
         asset=descriptor(lo,18+packed,role,'',info,None,compression);asset['kind']='compressed'
         asset['reason']='Validated '+image[lo:lo+3].decode()+' extent, declared output size and both checksums. '+('Contents match an expanded copy; not every byte is an instruction.' if role=='packed program image' else 'Payload type is not established.')
         result.append(asset);until=lo+18+packed
+    # Chunked streams (method byte 0x81) carry no checksum: they count only when the header names its own chunk count
+    # and the first and last chunks decode. A 2-D party game packs its 1 MB program this way.
+    for index,match in enumerate(re.finditer(b'RNC\x81',image)):
+        if index>=MAX_ENTRIES or len(result)+len(existing)>=MAX_TABLES:break
+        check();lo=match.start();at=bisect.bisect_right(starts,lo)-1
+        if at>=0 and lo<ends[at] or any(a['offset']<=lo<a['offset']+a['size'] for a in result):continue
+        layout=rnc.checked_chunked(image,lo,check=check)
+        if layout is None:continue
+        compression=dict(codec='RNC chunked',packed_bytes=layout['extent'],expanded_bytes=layout['size'])
+        asset=descriptor(lo,layout['extent'],'compressed data','',dict(bytes=layout['size'],chunks=len(layout['chunks'])),None,compression)
+        asset.update(kind='compressed',preview_settings=dict(format='auto',source='rom',offset=lo),
+                     reason=f"Chunked RNC stream: {len(layout['chunks'])} chunks named by its header, the first and last "
+                            f"decoded, {layout['size']:,} bytes in all. Payload type is not established.")
+        result.append(asset)
     return result
 
 
