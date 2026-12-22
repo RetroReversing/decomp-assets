@@ -116,6 +116,14 @@ def _asset(offset, size, label, layout, kind='container', **facts):
                 preview_settings=dict(source='rom', format='auto', offset=offset), **facts)
 
 
+def _musyx_tables(project, pool):
+    """The sound driver's program tables: the groups' instrument and drum pages, and the object pool they name."""
+    return [_asset(project['offset'], project['end']-project['offset'], 'MusyX project tables', 'eurocom-musyx-project',
+                   kind='data', groups=len(project['groups'])),
+            _asset(pool['offset'], pool['end']-pool['offset'], 'MusyX object pool', 'eurocom-musyx-pool',
+                   kind='data', objects={name: len(section) for name, section in pool['objects'].items()})]
+
+
 def _mort(image, check):
     for hit in islice(re.finditer(b'MORT', image), 512):
         at = hit.start()
@@ -373,15 +381,14 @@ def _standalone_music(image, bank, check):
         asset.update(media='audio', audio_kind='indexed sample directory',
                      samples=[dict(offset=lo, size=hi-lo, codec='MusyX sequence', label=str(song),
                                    preview_available=True) for lo, hi, _, song in songs])
-        return asset
-    return None
+        return [asset, *_musyx_tables(project, pool)]
+    return []
 
 
 def _standalone_audio(image, check):
     result = _standalone_samples(image, check)
     for bank in list(result):
-        if music := _standalone_music(image, bank, check):
-            result.append(music)
+        result.extend(_standalone_music(image, bank, check))
     return result
 
 
@@ -487,6 +494,7 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
                         music['pool_offset'] = pool['offset']
                         music['pool_objects'] = sum(len(section) for section in pool['objects'].values())
                         music['used_program_objects'] = len(required)
+                        assets.extend(_musyx_tables(project, pool))
                         music['sample_index'] = samples['offset']
                         music['media'] = 'audio'
                         music['audio_kind'] = 'indexed sample directory'
@@ -496,7 +504,8 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
                 assets.append(dict(offset=samples['data_base'], size=samples['bank_end']-samples['data_base'],
                                    kind='audio', label='MusyX sample payload', confidence='validated',
                                    reason='The ordered sample directory resolves to stored data offsets.'))
-    known = {asset['offset'] for asset in assets if asset.get('layout') in ('eurocom-samples', 'eurocom-songs')}
+    known = {asset['offset'] for asset in assets
+             if asset.get('layout') in ('eurocom-samples', 'eurocom-songs', 'eurocom-musyx-project', 'eurocom-musyx-pool')}
     return (assets + edl_indexed_textures.regions(image, blocks, check)
             + edl_mesh_vertices.regions(image, blocks, check) + edl_v11_points.regions(image, blocks, check)
             + [asset for asset in _standalone_audio(image, check) if asset['offset'] not in known])
@@ -558,6 +567,12 @@ def _records(image, asset):
             rows.append(dict(frames=frames, group=group, bones=asset['group_bones'][group],
                              per_bone_translation=bool(flags & 0x8000), key_offset=asset['data_base']+relative))
         fields = {'Skeleton groups': len(asset['group_bones'])}
+    elif layout == 'eurocom-musyx-project':
+        rows = []
+        fields = {'Groups': asset['groups']}
+    elif layout == 'eurocom-musyx-pool':
+        rows = [dict(section=name, objects=count) for name, count in asset['objects'].items()]
+        fields = {}
     elif layout == 'eurocom-scenes':
         rows = [dict(script_offset=at) for at in asset['indices']]
         fields = {}

@@ -27,7 +27,11 @@ def _fixture():
 
 def test_standalone_music_requires_linked_project_and_pool():
     image, bank, pool_start = _fixture()
-    asset = eurocom._standalone_music(image, bank, lambda: None)
+    asset, project, pool_table = eurocom._standalone_music(image, bank, lambda: None)
+    assert asset['layout'] == 'eurocom-songs'
+    assert project['offset'] == asset['project_offset'] and pool_table['offset'] == asset['pool_offset']
+    assert project['offset'] + project['size'] <= pool_table['offset']
+    assert eurocom.preview(image, pool_table, {})['table']['rows']
     assert asset['layout'] == 'eurocom-songs' and len(asset['songs']) == 8
     assert asset['sample_index'] == bank['offset']
     pool = musyx_project.find_pool(image, pool_start, bank['offset'], {1})
@@ -35,4 +39,4 @@ def test_standalone_music_requires_linked_project_and_pool():
     assert musyx_project.find_pool(image, pool_start, bank['offset'], {2}) is None
     broken = bytearray(image)
     struct.pack_into('>H', broken, 10, 99)
-    assert eurocom._standalone_music(bytes(broken), bank, lambda: None) is None
+    assert eurocom._standalone_music(bytes(broken), bank, lambda: None) == []
