@@ -578,6 +578,8 @@ def regions(image, *, context=None, **kwargs):
     known.extend(standard_midi_banks.regions(image,**kwargs))
     assets=known+resources.regions(image,known=known,**kwargs)
     assets+=shpn_images.streams(image,assets,**kwargs)
+    from . import page_lists
+    assets+=page_lists.regions(image,known=assets,**kwargs)
     native_scene.link(assets)
     dialogue_links.link(image,assets,kwargs.get('check',lambda:None))
     emsh_links.link(image,assets,kwargs.get('check',lambda:None))
