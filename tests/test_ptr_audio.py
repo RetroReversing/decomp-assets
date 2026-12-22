@@ -464,3 +464,10 @@ def test_identical_candidate_samples_play_without_claiming_the_table_location():
     assert bank['table_confidence'] == 'unresolved'
     with pytest.raises(AssetError, match='no uniquely fitting'):
         ptr_audio.preview(bytes(changed), bank, {})
+
+
+def test_a_wave_table_with_no_pointer_bank_runs_to_the_next_header():
+    image = ptr_audio.WAVES+b'\x11'*100+bytes(12)+ptr_audio.WAVES+b'\x22'*8
+    first, = ptr_audio.regions(image)
+    assert (first['offset'], first['size'], first['confidence']) == (0, 120, 'tentative')
+    assert not first['samples']

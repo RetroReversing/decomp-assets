@@ -210,6 +210,31 @@ def _equivalent_tables(image, info, bases):
                for base in bases[1:] for offset, size in extents)
 
 
+def _orphan_tables(image, tables, results, check):
+    """A marked wave table no pointer bank was paired with: it runs to the next libmus header.
+
+    An N64 arcade game keeps one more 128 KB table than it has pointer banks; its bytes would otherwise be unknown.
+    Only a table followed by another libmus header has a known end.
+    """
+    claimed = sorted((row['offset'], row['offset']+row['size']) for row in results)
+    headers = sorted([*tables, *(m.start() for m in re.finditer(re.escape(MAGIC), image))])
+    for start in tables:
+        check()
+        after = bisect_left(headers, start+len(WAVES))
+        if after == len(headers):
+            continue
+        end = headers[after]
+        while end > start+len(WAVES) and not image[end-1]:
+            end -= 1
+        end = (end+7) & ~7
+        if end-start > 8*1024*1024 or any(lo < end and hi > start for lo, hi in claimed):
+            continue
+        yield dict(offset=start, size=end-start, kind='audio', label='libmus wave table', confidence='tentative',
+                   media='audio', audio_kind='libmus wave table', samples=[], bank_offset=start,
+                   reason='A marked WaveTables block running to the next libmus header. No pointer bank in the image '
+                          'was paired with it, so its samples cannot be separated or played.')
+
+
 def regions(image, *, check=lambda:None, progress=lambda _:None):
     """Keep ambiguous wave-table placement unresolved instead of choosing the nearest."""
     tables=[m.start() for m in itertools.islice(re.finditer(re.escape(WAVES),image),MAX_BANKS)]
@@ -274,6 +299,7 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
                 if key in seen:continue
                 seen.add(key)
                 results.append(dict(offset=sample['offset'],size=sample['size'],kind='audio',label='libmus sample '+str(sample['instrument']+1),confidence='tentative',samples=[sample],preview_settings=dict(format='auto',source='rom',offset=sample['offset']),**common))
+    results.extend(_orphan_tables(image, tables, results, check))
     return results
 
 

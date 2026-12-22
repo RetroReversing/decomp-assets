@@ -19,6 +19,7 @@ class Member:
     offset: int
     size: int
     unpacked: int
+    padded: int = 0
 
 
 def _members(image, archive):
@@ -44,7 +45,7 @@ def _members(image, archive):
         expanded += unpacked
         if expanded > MAX_ARCHIVE_OUTPUT:
             return ()
-        members.append(Member(name.decode('ascii'),at,extent,unpacked))
+        members.append(Member(name.decode('ascii'),at,extent,unpacked,size))
         end = at+size
     return tuple(members)
 
@@ -146,6 +147,36 @@ def unpack(data, *, check=lambda: None):
             output.extend(source.literal(count))
 
 
+MEMBER = 'n64-bind-member'
+
+
+def _directory(image, members):
+    """The directory in front of its first member: header, entries and up to four bytes of alignment."""
+    size = 8+len(members)*_ENTRY.size
+    for padding in (0, 4):
+        at = members[0].offset-size-padding
+        if at >= 0 and image[at:at+4] == b'BIND' and int.from_bytes(image[at+4:at+8], 'little') == len(members):
+            return dict(offset=at, size=size, kind='container', layout=MEMBER,
+                        label=f'BIND directory ({len(members):,} members)', confidence='validated',
+                        reason='Every entry names a PACK stream inside the archive, in order.')
+    return None
+
+
+def _member_assets(image, member, asset):
+    """One member's bytes: what was recognised in it, else the stream itself, plus its slack."""
+    if not asset:
+        asset = dict(offset=member.offset, size=member.size, kind='compressed', layout=MEMBER,
+                     label=f'BIND member {member.name}', confidence='validated', expanded_size=member.unpacked,
+                     reason='The PACK stream decodes to its declared size; its contents are not identified.')
+    yield asset
+    end = member.offset+member.size
+    tail = image[end:end+member.padded-member.size]
+    if tail:
+        # The tool that packed them left stale bytes there, so they need not be zero.
+        yield dict(offset=end, size=len(tail), kind='padding', layout=MEMBER, label='BIND member slack',
+                   confidence='validated', reason='After the end of the PACK stream, up to the size the BIND directory records.')
+
+
 def regions(image, *, check=lambda: None, progress=lambda _: None):
     from . import bind_models, bind_textures
 
@@ -153,6 +184,8 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
     for members in archives(image,check=check):
         screens = len(members) > 1 and all(member.unpacked == bind_textures.SCREEN_SIZE for member in members)
         pairs = bind_textures.sprite_pairs(members)
+        if directory := _directory(image, members):
+            assets.append(directory)
         for index, member in enumerate(members):
             check()
             if not index%32:
@@ -161,6 +194,6 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
                 data = unpack(image[member.offset:member.offset+member.size],check=check)
             except AssetError:
                 continue
-            if asset := bind_textures.asset(data,member,screen=screens,pair=pairs.get(member)) or bind_models.asset(data,member):
-                assets.append(asset)
+            asset = bind_textures.asset(data,member,screen=screens,pair=pairs.get(member)) or bind_models.asset(data,member)
+            assets.extend(_member_assets(image, member, asset))
     return assets
