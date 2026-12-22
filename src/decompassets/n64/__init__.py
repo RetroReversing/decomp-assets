@@ -847,7 +847,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == big_tagged_models.LAYOUT:return big_tagged_models.preview(data,asset,selection)
     if asset.get('layout') == big_models.LAYOUT:return big_models.preview(data,asset,selection)
     if asset.get('layout') == graphbin.LAYOUT:return graphbin.preview(data,asset,selection)
-    if asset.get('layout') in (tagged_deflate.IMAGE,tagged_deflate.MODEL):return tagged_deflate.preview(data,asset,selection)
+    if asset.get('layout') in (tagged_deflate.IMAGE,tagged_deflate.MODEL,tagged_deflate.MEMBER,tagged_deflate.DIRECTORY):return tagged_deflate.preview(data,asset,selection)
     if asset.get('layout') in (rnc_tiled_images.LAYOUT,rnc_tiled_images.BANK,rnc_display_models.LAYOUT):return rnc_tiled_images.preview(data,asset,selection)
     if asset.get('layout')==striped_images.LAYOUT:return striped_images.preview(data,asset,selection)
     if asset.get('layout')==paired_rle_images.LAYOUT:return paired_rle_images.preview(data,asset,selection)

@@ -482,3 +482,22 @@ def test_last_wave_table_ends_at_the_next_intact_packed_file():
     assert [(row['offset'], row['size']) for row in rows] == [(64, len(table))]
     # A magic that unpacks to nothing sound is no boundary, so the table's end stays unknown.
     assert ptr_audio.regions(bytes(64) + table + b'RNC\x01' + bytes(32)) == []
+
+
+def test_an_uncompressed_effects_directory_after_the_waves_is_bounded():
+    from decompassets.n64 import libmus_song
+
+    image = fixture()
+    bank, = [row for row in ptr_audio.regions(image) if row['samples'] and row['offset'] == row['bank_offset']]
+    end = max(sample['offset']+sample['size'] for sample in bank['samples'])
+    wave = bank['samples'][0]['instrument']
+    track = bytes.fromhex('81 00 30 18 80')
+    effects = struct.pack('>8I', 1,1,1,0,0,32+len(track),32,100)+track+struct.pack('>H', wave)
+    start = (end+15)&~15
+    image += bytes(start-len(image))+effects+b'unrelated'
+    found, = [row for row in libmus_song.regions(image, [bank]) if row['layout'] == 'libmus-binary-effects']
+    assert (found['offset'], found['size']) == (start, len(effects))
+    broken = bytearray(image)
+    broken[start+len(effects)-1] ^= 0x7f  # the lookup now names no wave of this bank
+    assert not [row for row in libmus_song.regions(bytes(broken), [bank])
+                if row['layout'] == 'libmus-binary-effects']

@@ -43,7 +43,11 @@ def test_tagged_media_uses_bounded_archive_sprites_and_meshes():
     image = _archive([('texture', b'TXTR', texture), ('sprite', b'SPRT', sprite),
                       ('mesh', b'MESH', _mesh()), ('misc', b'ANIM', b'metadata'),
                       ('more', b'RAW ', b'extra')])
-    tex, spr, mesh = tagged_deflate.regions(image)
+    tex, spr, mesh, anim, raw, listing = tagged_deflate.regions(image)
+    assert (anim['kind'], raw['kind'], listing['kind']) == ('animation', 'data', 'pointer table')
+    assert (listing['offset'], listing['size']) == (0, 8+40*5)
+    assert preview(image, anim, {})['fields']['Unpacked bytes'] == 8
+    assert preview(image, listing, {})['fields'] == {'Members': 5}
     assert [(a['width'], a['height']) for a in (tex,spr)] == [(4,1),(2,1)]
     assert preview(image, tex, {})['media'] == preview(image, spr, {})['media'] == 'image'
     result = preview(image, mesh, {})
@@ -55,6 +59,8 @@ def test_tagged_deflate_rejects_header_disagreement_and_bad_triangle():
     packed = _pack(b'metadata')
     assert tagged_deflate.unpack(packed) == b'metadata'
     assert tagged_deflate.unpack(packed[:-1]) is None
+    assert tagged_deflate.unpack(packed+bytes(9)) == b'metadata'  # members are padded after their stream
+    assert tagged_deflate.unpack(packed+b'x') is None
     assert tagged_deflate.unpack(packed[:4]+bytes(3)+packed[7:]) is None
     model = _mesh()
     struct.pack_into('>H', model, 164, 3)
