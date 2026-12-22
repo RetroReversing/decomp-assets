@@ -623,6 +623,30 @@ def _contiguous_raw_songs(image, banks, check):
     return assets
 
 
+def _wave_tail_effects(image, bank):
+    """An uncompressed effects directory just past a bank's last wave, its waves all in that bank."""
+    end = max(sample['offset']+sample['size'] for sample in bank['samples'])
+    waves = {sample['instrument'] for sample in bank['samples']}
+    for start in sorted({(end+7)&~7, (end+15)&~15}):
+        if start+_HEADER.size > len(image):  # the gap may hold the last frame's leftovers
+            continue
+        _, _, instruments, _, _, lookup = _HEADER.unpack_from(image, start)
+        size = lookup+2*instruments
+        if not _HEADER.size <= size <= min(_MAX_BYTES, len(image)-start):
+            continue
+        if not (scores := binary_effects(image[start:start+size], waves)):
+            continue
+        return dict(offset=start, size=size, kind='audio sequence', media='audio',
+                    audio_kind='indexed sample directory', control=bank['offset'], table_offset=bank['table_offset'],
+                    sequence_packed=False, layout='libmus-binary-effects', confidence='validated',
+                    label='libmus sequenced effects',
+                    samples=[dict(label=f'Effect {i}', codec='Nintendo libmus') for i in range(1, len(scores)+1)],
+                    channels=1, notes=sum(len(score['notes']) for score in scores), loops=0,
+                    reason='The effects directory after the wave table resolves every track to that bank.',
+                    preview_settings=dict(format='auto', source='rom', offset=start))
+    return None
+
+
 def regions(image, banks, *, check=lambda: None):
     resolved = [bank for bank in banks if bank['offset'] == bank['bank_offset'] and bank['samples']]
     assets = _binary_regions(image,resolved,check)
@@ -636,6 +660,10 @@ def regions(image, banks, *, check=lambda: None):
     if len(raw) == 1 and (effects := _versioned_effects(image, raw[0])):
         assets.append(effects)
     existing = {asset['offset'] for asset in assets}
+    for bank in raw:
+        if (effects := _wave_tail_effects(image, bank)) and effects['offset'] not in existing:
+            existing.add(effects['offset'])
+            assets.append(effects)
     assets.extend(asset for asset in _contiguous_raw_songs(image, raw, check) if asset['offset'] not in existing)
     if len(raw) != 1:
         return assets

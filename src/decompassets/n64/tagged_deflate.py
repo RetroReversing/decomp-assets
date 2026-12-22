@@ -8,6 +8,8 @@ from .. import formats
 
 IMAGE = 'tagged-deflate-image'
 MODEL = 'tagged-deflate-model'
+MEMBER = 'tagged-deflate-member'
+DIRECTORY = 'tagged-deflate-directory'
 _ROW = struct.Struct('>16s4s5I')
 _TEXTURE = struct.Struct('>II4H')
 _VERTEX = struct.Struct('>3hH2h4B')
@@ -55,7 +57,7 @@ def unpack(raw):
         data = decoder.decompress(raw[8:], expected+1)
     except zlib.error:
         return None
-    return data if len(data) == expected and decoder.eof and not decoder.unused_data else None
+    return data if len(data) == expected and decoder.eof and not decoder.unused_data.strip(b'\0') else None
 
 
 def _image(data, kind):
@@ -113,30 +115,70 @@ def _geometry(data):
     return (vertices, faces) if faces else None
 
 
+def _media(data, kind, name, common):
+    """The sprite, texture or mesh an unpacked member holds, when its own header proves it."""
+    if data is None:
+        return None
+    if kind == b'MESH':
+        if geometry := _geometry(data):
+            vertices, faces = geometry
+            return dict(common, kind='3d model', media='model', layout=MODEL,
+                        vertices=len(vertices), triangles=len(faces), nodes=1,
+                        meshes=[dict(name=name, vertices=len(vertices), triangles=len(faces))],
+                        reason='The mesh header bounds the vertex array and every triangle index.')
+    elif kind in (b'TXTR', b'SPRT') and (settings := _image(data, kind)):
+        return dict(common, kind='image', layout=IMAGE, tag=kind.decode(),
+                    width=settings['width'], height=settings['height'],
+                    reason='The sprite or texture header declares pixel and palette dimensions.')
+    return None
+
+
 def regions(image, *, check=lambda: None, progress=lambda _: None):
+    """The directory and every member it lists. A member with no richer reading (animations, AI data, text)
+    is still accounted for: its row bounds it and, when packed, its DEFLATE stream matches the declared size."""
+    rows = _directory(image, check)
+    if not rows:
+        return []
     result = []
-    for start, size, flags, kind, name in _directory(image, check):
+    for start, size, flags, kind, name in rows:
         check()
-        if flags != 2 or kind not in (b'MESH', b'TXTR', b'SPRT') or not (data := unpack(image[start:start+size])):
-            continue
         common = dict(offset=start, size=size, label=name, confidence='validated',
                       preview_settings=dict(format='auto', source='rom', offset=start))
-        if kind == b'MESH':
-            if geometry := _geometry(data):
-                vertices, faces = geometry
-                result.append(dict(common, kind='3d model', media='model', layout=MODEL,
-                                   vertices=len(vertices), triangles=len(faces), nodes=1,
-                                   meshes=[dict(name=name, vertices=len(vertices), triangles=len(faces))],
-                                   reason='The mesh header bounds the vertex array and every triangle index.'))
-        elif settings := _image(data, kind):
-            result.append(dict(common, kind='image', layout=IMAGE, tag=kind.decode(),
-                               width=settings['width'], height=settings['height'],
-                               reason='The sprite or texture header declares pixel and palette dimensions.'))
+        data = unpack(image[start:start+size]) if flags == 2 else None
+        if media := _media(data, kind, name, common):
+            result.append(media)
+            continue
+        if flags == 2 and data is None:
+            continue
+        animation = kind == b'ANIM'
+        result.append(dict(common, kind='animation' if animation else 'data', media='metadata', layout=MEMBER,
+                           tag=kind.decode().strip(), packed=flags == 2,
+                           expanded_bytes=size if data is None else len(data),
+                           reason='The tagged directory bounds this member'
+                                  + (' and its DEFLATE stream inflates to the declared size.' if flags == 2
+                                     else ', stored without compression.')))
+    # The rows sit just before the first member; the count word and a zero word open the directory.
+    first = rows[0][0]
+    base = next((at for at in range(first-8-_ROW.size*len(rows), -1, -16)
+                 if struct.unpack_from('>I', image, at+4)[0] == 0
+                 and _ROW.unpack_from(image, at+8)[2] == first-at), None)
+    if base is not None:
+        listing = 8+_ROW.size*len(rows)
+        result.append(dict(offset=base, size=listing, kind='pointer table', media='metadata', layout=DIRECTORY,
+                           label='Tagged media directory', entries=len(rows), confidence='validated',
+                           preview_settings=dict(format='auto', source='rom', offset=base),
+                           reason='Its rows name, tag and bound every member that follows.'))
     return result
 
 
 def preview(image, asset, selection):
     start, size = asset['offset'], asset['size']
+    if asset['layout'] in (MEMBER, DIRECTORY):
+        fields = ({'Members': asset['entries']} if asset['layout'] == DIRECTORY else
+                  {'Type': asset['tag'], 'Stored bytes': size, 'Unpacked bytes': asset['expanded_bytes'],
+                   'Compressed': 'DEFLATE' if asset['packed'] else 'no'})
+        return dict(media='metadata', title=asset['label'], fields=fields, note=asset['reason'],
+                    settings=asset['preview_settings'])
     data = unpack(image[start:start+size])
     if data is None:
         raise formats.AssetError('The compressed resource changed. Rescan ROM Explorer.')
