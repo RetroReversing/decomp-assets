@@ -6,7 +6,7 @@ import struct
 import pytest
 
 from decompassets import n64, rnc
-from decompassets.n64 import textures
+from decompassets.n64 import resources, textures
 
 from .test_rnc import literal_block
 from .test_rom_assets import pixels
@@ -56,3 +56,14 @@ def test_scan_rejects_inconsistent_extent_and_dimensions(field):
     raw = bytearray(mixed_bank())
     raw[field + 3] ^= 1
     assert not textures.regions(sum_block(raw))
+
+
+def test_a_lone_byte_sum_stream_is_mapped_as_compressed_data():
+    raw = bytes(range(200))*2
+    image = bytes(64)+bytes(sum_block(raw))+bytes(64)
+    found, = [r for r in resources.regions(image) if r['kind'] == 'compressed']
+    assert found['offset'] == 64 and found['size'] == len(sum_block(raw))
+    assert 'byte sum' in found['reason']
+    broken = bytearray(image)
+    broken[64+12+3] ^= 1
+    assert not [r for r in resources.regions(bytes(broken)) if r['kind'] == 'compressed']

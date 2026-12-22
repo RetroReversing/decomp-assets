@@ -211,8 +211,13 @@ def regions(image,*,known=(),check=lambda:None,progress=lambda _:None):
         if not 0<size<=MAX_BYTES or not 2<=packed<=MAX_BYTES-18 or lo+18+packed>len(image):continue
         if expanded+size>MAX_EXPANDED:break
         expanded+=size
+        summed=False
         try:raw,_=rnc.unpack_at(image,lo,max_output=MAX_BYTES,max_packed=MAX_BYTES)
-        except rnc.RncError:continue
+        except rnc.RncError:
+            # A packed model-and-level game stores its 3,400 streams with a byte sum where the checksums go.
+            if image[lo+3]!=1 or image[lo:lo+3]!=b'RNC':continue
+            try:raw=rnc.unpack_sum32(image[lo:lo+18+packed],max_output=MAX_BYTES);summed=True
+            except rnc.RncError:continue
         role='compressed data';info=dict(bytes=len(raw))
         if _looks_like_code(raw):
             match_at=image.find(raw,lo+18+packed)
@@ -221,7 +226,8 @@ def regions(image,*,known=(),check=lambda:None,progress=lambda _:None):
                 info['basis']='Exact decoded-byte match elsewhere in this analysis image; code-like MIPS contents.'
         compression=dict(codec=image[lo:lo+3].decode()+' method '+str(image[lo+3]),packed_bytes=18+packed,expanded_bytes=size)
         asset=descriptor(lo,18+packed,role,'',info,None,compression);asset['kind']='compressed'
-        asset['reason']='Validated '+image[lo:lo+3].decode()+' extent, declared output size and both checksums. '+('Contents match an expanded copy; not every byte is an instruction.' if role=='packed program image' else 'Payload type is not established.')
+        checked='the byte sum of its output. ' if summed else 'both checksums. '
+        asset['reason']='Validated '+image[lo:lo+3].decode()+' extent, declared output size and '+checked+('Contents match an expanded copy; not every byte is an instruction.' if role=='packed program image' else 'Payload type is not established.')
         result.append(asset);until=lo+18+packed
     # Chunked streams (method byte 0x81) carry no checksum: they count only when the header names its own chunk count
     # and the first and last chunks decode. A 2-D party game packs its 1 MB program this way.
