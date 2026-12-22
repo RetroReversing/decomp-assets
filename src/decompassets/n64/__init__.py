@@ -2,6 +2,7 @@
 
 - textures.py: indexed texture banks (CI4/CI8, RGBA32, the six-level RGBA16 mipmap layout), raw or RNC-packed.
 - counted_directories.py: little-endian offset and size directories.
+- sized_directories.py: paired and contiguous big-endian file directories, back-to-back level files.
 - constructed_resource_textures.py: indexed packed textures identified by loader and drawing code.
 - indexed_archive_textures.py: indexed textures and palettes in closed archive display lists.
 - runtime_packed_tiles.py: captured CI4 tiles in bounded byte-coded resources.
@@ -272,6 +273,7 @@ def regions(image, *, context=None, **kwargs):
         shpn_images,
         siff_models,
         sized_archive_audio,
+        sized_directories,
         sized_lz_catalog,
         sn64,
         sn64_compressed,
@@ -365,6 +367,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(bind.regions(image,**kwargs))
     known.extend(lzss_image_tables.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(counted_directories.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(sized_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(uv_forms.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(diet_audio.regions(image,**kwargs))
     known.extend(relative_textures.regions(image,**kwargs))
