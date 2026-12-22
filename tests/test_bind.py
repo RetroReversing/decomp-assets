@@ -80,3 +80,13 @@ def test_sprite_uses_its_unique_named_alpha_plane():
     assert bind_textures.sprite_pairs((color,mask)) == {color:mask,mask:color}
     duplicate = bind.Member('SPRITEA.PAK',180,80,1024)
     assert bind_textures.sprite_pairs((color,mask,duplicate)) == {}
+
+
+def test_every_member_and_the_directory_are_accounted_for_even_when_unrecognised():
+    data = archive(b'MYSTERY.PAK',pack([('0',bytes([byte])) for byte in b'something unknown'],17))
+    rows = sorted(bind.regions(data),key=lambda row: row['offset'])
+    assert [row['kind'] for row in rows] == ['container','compressed','padding']
+    assert rows[0]['size'] == 48 and rows[1]['expanded_size'] == 17
+    assert rows[1]['offset']+rows[1]['size'] == rows[2]['offset']
+    assert rows[2]['offset']+rows[2]['size'] == len(data)
+    assert not bind.regions(data[:-1])
