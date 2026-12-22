@@ -53,3 +53,10 @@ def test_unpaletted_eight_bit_texture_is_alpha():
     size = int.from_bytes(png[33:37], 'big')
     raw = zlib.decompress(png[41:41+size])
     assert raw[:9] == bytes((0,255,255,255,0,255,255,255,64))
+
+
+def test_neighbouring_files_of_one_type_are_one_run():
+    tables = [[(0, 22, 0), (16, 22, 1), (48, 23, 0)], [(16, 22, 1), (64, 24, 0), (80, 24, 1)]]
+    runs = list(texture._file_runs(0x100, tables))
+    assert [(run['offset'], run['size'], run['label']) for run in runs] == [
+        (0x100, 48, 'File table: vertex arrays, 2 files'), (0x130, 16, 'File table: display lists, 1 files')]
