@@ -82,6 +82,7 @@ def regions(image, *, context=None, **kwargs):
     tables from the constant arguments of alBnkfNew calls (`read_code`). `check` (called often,
     raise to stop) and `progress` (given a dict) are passed to each recogniser.
     """
+    from .. import ea_big
     from . import (
         adjacent_display_models,
         aki_models,
@@ -427,6 +428,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(ead_direct_audio.regions(image,**kwargs))
     known.extend(early_ial_audio.regions(image,**kwargs))
     known.extend(bnkb_audio.regions(image,**kwargs))
+    known.extend(ea_big.regions(image,**kwargs))
     known.extend(exs_images.regions(image,**kwargs))
     known.extend(exs_models.regions(image,**kwargs))
     known.extend(display_data)
