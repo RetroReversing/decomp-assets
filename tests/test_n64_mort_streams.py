@@ -21,3 +21,12 @@ def test_consecutive_clips_make_a_playable_bank():
 def test_truncated_or_isolated_clip_is_not_a_bank():
     assert not mort_streams.regions(bytes(16) + clip())
     assert not mort_streams.regions(bytes(16) + clip() + clip()[:-1])
+
+
+def test_one_long_clip_at_the_end_of_the_data_is_tentative():
+    words = 1100
+    one = struct.pack('>4sHHI', b'MORT', 4, 16000, words)+bytes(words*4-12)
+    data = struct.pack('>II', 1, 0x01000008)+one+b'\xff'*128
+    rows = mort_streams.regions(data)
+    assert [(row['offset'], row['size'], row['confidence']) for row in rows] == [(8, words*4, 'tentative'), (0, 8, 'tentative')]
+    assert not mort_streams.regions(data[:-128]+b'\x01'*128)
