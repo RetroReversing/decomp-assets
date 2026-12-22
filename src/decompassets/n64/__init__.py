@@ -1,6 +1,7 @@
 """Nintendo 64 asset recognisers. Each one accepts a candidate only when its whole structure checks out.
 
 - textures.py: indexed texture banks (CI4/CI8, RGBA32, the six-level RGBA16 mipmap layout), raw or RNC-packed.
+- counted_directories.py: little-endian offset and size directories.
 - constructed_resource_textures.py: indexed packed textures identified by loader and drawing code.
 - indexed_archive_textures.py: indexed textures and palettes in closed archive display lists.
 - runtime_packed_tiles.py: captured CI4 tiles in bounded byte-coded resources.
@@ -110,6 +111,7 @@ def regions(image, *, context=None, **kwargs):
         compact_mio_textures,
         compressed_directory_mpeg,
         constructed_resource_textures,
+        counted_directories,
         dean_audio,
         deflate_catalog,
         deflate_catalog_models,
@@ -362,6 +364,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(display_meshes)
     known.extend(bind.regions(image,**kwargs))
     known.extend(lzss_image_tables.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(counted_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(uv_forms.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(diet_audio.regions(image,**kwargs))
     known.extend(relative_textures.regions(image,**kwargs))
