@@ -48,3 +48,13 @@ def test_raw_deflate_members_have_local_palette_and_geometry():
     assert rendered['vertices'] == [(0, 0, 0), (4, 0, 0), (0, 4, 0)]
     image[0x80:0x90] = bytes(16)
     assert raw_deflate_lists.regions(image) == []
+
+
+def test_table_blocks_without_display_lists_are_compressed_regions():
+    image = _archive_image(bytes(range(256)) * 2, bytearray(0x200), 0x80)
+    items = raw_deflate_lists.regions(image)
+    assert [(item['kind'], item['expanded_size']) for item in items] == [('compressed', 512)] * 4
+    assert preview(image, items[0], {})['fields']['Decompressed bytes'] == 512
+    broken = bytearray(image)
+    broken[items[0]['offset']:items[0]['offset'] + 2] = b'\x07\x00'  # an invalid block type
+    assert len(raw_deflate_lists.regions(broken)) == 3

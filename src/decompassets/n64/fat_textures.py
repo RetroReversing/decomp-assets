@@ -3,10 +3,13 @@
 import base64
 import re
 import struct
+from itertools import pairwise
 
 from .. import formats
 
 LAYOUT = 'fat-indexed-textures'
+FILES = 'fat-file-run'
+_KINDS = {21: 'palettes', 22: 'vertex arrays', 23: 'display lists', 24: 'mesh records', 63: 'texture descriptors'}
 
 
 def file_tables(image, check=lambda: None):
@@ -100,9 +103,31 @@ def _palette(tables, number, index):
     return None
 
 
+def _file_runs(base, tables):
+    """Neighbouring files of one type, as one row each: a table of 100,000 files is a few hundred runs.
+
+    A file ends where the next begins, so the last one has no proven end and is left out.
+    """
+    kinds = {}
+    for table in tables:
+        for off, kind, _ in table:
+            kinds[off] = min(kind, kinds.get(off, kind))
+    runs = []
+    for off in sorted(kinds):
+        if not runs or runs[-1][0] != kinds[off]:
+            runs.append([kinds[off], off, 0])
+        runs[-1][2] += 1
+    for (kind, start, count), (_, stop, _) in pairwise(runs):
+        name = _KINDS.get(kind, f'type {kind}')
+        yield dict(offset=base+start, size=stop-start, kind='archive file', layout=FILES, confidence='validated',
+                   label=f'File table: {name}, {count:,} files', archive_path=f'file table/{name}',
+                   reason='The cartridge file table places these files back to back and gives their type.')
+
+
 def regions(image, *, check=lambda: None, progress=lambda _: None):
     results = []
     for base, end, tables, pointers, spans in file_tables(image,check):
+        results.extend(_file_runs(base, tables))
         for number, table in enumerate(tables):
             check()
             items = []

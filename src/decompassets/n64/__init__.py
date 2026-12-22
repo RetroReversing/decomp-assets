@@ -147,6 +147,7 @@ def regions(image, *, context=None, **kwargs):
         fla2,
         fla2_models,
         flag_lz_graphics,
+        flagged_file_tables,
         float_model_banks,
         fonts,
         graphbin,
@@ -282,6 +283,7 @@ def regions(image, *, context=None, **kwargs):
         shpn_images,
         siff_models,
         sized_archive_audio,
+        sized_deflate,
         sized_directories,
         sized_lz_catalog,
         sized_lzss,
@@ -396,6 +398,8 @@ def regions(image, *, context=None, **kwargs):
     known.extend(deflate_catalog_models.regions(image,**kwargs))
     known.extend(deflate_level_models.regions(image,**kwargs))
     known.extend(raw_deflate_lists.regions(image,**kwargs))
+    known.extend(sized_deflate.regions(image,**kwargs))
+    known.extend(flagged_file_tables.regions(image,**kwargs))
     known.extend(rzip_catalog.regions(image,**kwargs))
     known.extend(rzip_models.regions(image,**kwargs))
     known.extend(rzip_audio.regions(image,**kwargs))
@@ -804,6 +808,7 @@ def preview(data, asset, selection):
         segmented_node_models,
         shpn_images,
         siff_models,
+        sized_deflate,
         sized_lz_catalog,
         sn64,
         sn64_compressed,
@@ -1012,7 +1017,8 @@ def preview(data, asset, selection):
     if asset.get('layout') == deflate_catalog.TEXTURE:return deflate_catalog.preview(data,asset,selection)
     if asset.get('layout') == deflate_catalog_models.MODEL:return deflate_catalog_models.preview(data,asset,selection)
     if asset.get('layout') == deflate_level_models.LAYOUT:return deflate_level_models.preview(data,asset,selection)
-    if asset.get('layout') in (raw_deflate_lists.TEXTURE, raw_deflate_lists.MODEL):
+    if asset.get('layout') == sized_deflate.LAYOUT:return sized_deflate.preview(data,asset,selection)
+    if asset.get('layout') in (raw_deflate_lists.TEXTURE, raw_deflate_lists.MODEL, raw_deflate_lists.BLOCK):
         return raw_deflate_lists.preview(data,asset,selection)
     if asset.get('layout') == rzip_catalog.TEXTURE:return rzip_catalog.preview(data,asset,selection)
     if asset.get('layout') == rzip_models.MODEL:return rzip_models.preview(data,asset,selection)

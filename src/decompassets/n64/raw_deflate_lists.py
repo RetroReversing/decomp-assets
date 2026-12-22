@@ -10,6 +10,7 @@ from . import display_lists, display_meshes
 
 TEXTURE = 'raw-deflate-list-textures'
 MODEL = 'raw-deflate-list-models'
+BLOCK = 'raw-deflate-table-block'
 _DMA_ROW = struct.Struct('>4I')
 _DMA_PREFIX = re.compile(rb'\x80[\0-\x7f]..\0[\0-\x3f]..\0...\0...', re.S)
 _HEADER = struct.Struct('>12I')
@@ -118,6 +119,18 @@ def archive_spans(image, check):
     return sorted({(offset, end) for spans in _directories(image, check) for offset, end in spans})
 
 
+def _stream_size(image, offset, end):
+    """The unpacked size when [offset, end) is one whole raw-deflate stream plus alignment, else 0."""
+    if not 2 <= end - offset <= _LIMIT:
+        return 0
+    inflater = zlib.decompressobj(-15)
+    try:
+        data = inflater.decompress(image[offset:end], _LIMIT + 1)
+    except zlib.error:
+        return 0
+    return len(data) if inflater.eof and len(inflater.unused_data) < 16 and len(data) <= _LIMIT else 0
+
+
 def regions(image, *, check=lambda: None, progress=lambda _: None):
     result = []
     for offset, end in archive_spans(image, check):
@@ -125,6 +138,11 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
         textures, meshes = _collect(members(image, offset, end - offset, b'\xaa\xaa'), check)
         common = dict(offset=offset, size=end - offset, confidence='validated',
                       preview_settings=dict(source='rom', format='auto', offset=offset))
+        if not textures and not meshes and (expanded := _stream_size(image, offset, end)):
+            # A loader's table of blocks without their own display lists: the stream's exact end proves them.
+            result.append(dict(common, kind='compressed', media='metadata', layout=BLOCK,
+                               label='Raw deflate block', expanded_size=expanded,
+                               reason='A load table lists this cartridge range and it is one whole deflate stream.'))
         if textures:
             result.append(dict(common, kind='image', layout=TEXTURE, label=f'{len(textures)} local textures',
                                textures=textures, texture_count=len(textures), frames=1,
@@ -138,6 +156,13 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
 
 
 def preview(image, asset, selection):
+    if asset['layout'] == BLOCK:
+        size = _stream_size(image, asset['offset'], asset['offset'] + asset['size'])
+        if not size:
+            raise formats.AssetError('The compressed block changed. Rescan ROM Explorer.')
+        return dict(media='metadata', title=asset['label'],
+                    fields={'Compressed bytes': asset['size'], 'Decompressed bytes': size},
+                    note=asset['reason'], settings=dict(asset['preview_settings']))
     decoded = members(image, asset['offset'], asset['size'], b'\xaa\xaa')
     if not decoded:
         raise formats.AssetError('The compressed display-list archive changed. Rescan ROM Explorer.')
