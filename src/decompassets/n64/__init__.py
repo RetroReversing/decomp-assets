@@ -41,6 +41,7 @@
 - mainfs_animation.py: bounded animation tracks and keyframes in that filesystem.
 - sno.py: sno unpacking and its texture sheets, read where a caller knows a stream's start and size.
 - reloc_files.py: textures and sprites in a table of relocatable files, some VPK0-packed (vpk0.py).
+- uv_forms.py: whole UV filesystem files.
 - uv_models.py: local geometry from UVMD models.
 - uv_textures.py: textures in a UV filesystem of FORM files, drawn by each file's own display list.
 - rnx.py: chained pages (byte-sum or RNC CRCs, with FILL pages) and checked resource payloads or packed programs;
@@ -284,6 +285,7 @@ def regions(image, *, context=None, **kwargs):
         uso_audio,
         uso_models,
         uso_textures,
+        uv_forms,
         uv_models,
         uv_sequences,
         uv_textures,
@@ -360,6 +362,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(display_meshes)
     known.extend(bind.regions(image,**kwargs))
     known.extend(lzss_image_tables.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(uv_forms.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(diet_audio.regions(image,**kwargs))
     known.extend(relative_textures.regions(image,**kwargs))
     known.extend(compact_mio_textures.regions(image,**kwargs))
