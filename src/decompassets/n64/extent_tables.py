@@ -1,7 +1,7 @@
 """Resources the program lists by their cartridge start and end.
 
 Many games keep a table of (start, end) word pairs in their data and copy a resource by the pair; the pairs sit in
-records of any width. Where 32 or more of them follow on from each other with no gap, each names a resource. An N64
+records of any width. Where 16 or more of them follow on from each other with no gap, each names a resource. An N64
 fighting game lists ~10 MB this way and an N64 racing game ~9.5 MB, all of which showed as unknown.
 """
 from __future__ import annotations
@@ -10,7 +10,7 @@ import struct
 
 LAYOUT = 'program-extent-table'
 _PROGRAM = 0x101000  # the cartridge header and the megabyte the console boots from
-_MIN_CHAIN = 32
+_MIN_CHAIN = 16
 _MIN_SPAN = 0x20000
 _MAX_FILE = 0x200000
 

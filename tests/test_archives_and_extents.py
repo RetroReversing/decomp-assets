@@ -13,7 +13,7 @@ def burp(damage=False):
     body = b'Burp'+struct.pack('>I', 2)
     body += struct.pack('>5I', 200+damage, len(packed), names_at, header, 0x04000000)
     body += struct.pack('>5I', 8, 8, 0, stored_at, 0)
-    body += packed+bytes(stored_at-header-len(packed))+b'abcdefgh'+b'I\x08A.DOF\0'
+    body += packed+bytes(stored_at-header-len(packed))+b'abcdefgh'+b'I\x07A.DOF\0'
     return body+bytes(16)
 
 
@@ -66,7 +66,7 @@ def test_maps_the_extents_the_program_lists():
 
 
 def test_refuses_short_and_evenly_spaced_tables():
-    assert extent_tables.regions(program(20)[0]) == []
+    assert extent_tables.regions(program(12)[0]) == []
     assert extent_tables.regions(program(40, step=lambda n: 0x1000)[0]) == []
 
 

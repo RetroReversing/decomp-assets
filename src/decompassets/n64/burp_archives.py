@@ -18,10 +18,10 @@ _MAX = 16 * 1024 * 1024
 
 
 def _name(image, at):
-    """(name, end) of a name entry: 'I', its length plus two, then the NUL-terminated name."""
+    """(name, end) of a name entry: 'I', the name's length plus two, then the NUL-terminated name."""
     if at+2 > len(image) or image[at] != 0x49 or image[at+1] < 2:
         return None
-    end = at+image[at+1]
+    end = at+image[at+1]+1
     if end > len(image):
         return None
     text = image[at+2:end]
