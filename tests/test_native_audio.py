@@ -694,3 +694,22 @@ def test_aligned_control_can_have_an_extra_zero_block_before_samples():
     ambiguous = source[:base] + bytes(80 + len(source)-base)
     bank = next(row for row in audio.regions(ambiguous) if row['offset'] == 144)
     assert bank['audio_kind'] == 'unresolved bank'
+
+
+def test_a_table_at_the_next_32_byte_boundary_past_an_unnamed_control_tail():
+    """Controls can end in bytes their graph never names; a long bank still places its table."""
+    image, context, base = fixture()
+    info = audio.bank(image, 128)
+    control = bytearray(image[128:128+info['size']])
+    for at, start in [(256, 0), (280, 1152)]:
+        struct.pack_into('>II', control, at, start, 1152)
+    table = (bytes([0])+bytes([17])*8)*256
+    end = 128+len(control)
+    aligned = (end+31)//32*32
+    if aligned == (end+15)//16*16:
+        control += bytes(16)
+        end += 16
+        aligned = (end+31)//32*32
+    data = bytes(128)+bytes(control)+b'\xff'*(aligned-end)+table
+    found = next(row for row in audio.regions(data) if row['audio_kind'] != 'x')
+    assert found['table_offset'] == aligned

@@ -23,6 +23,7 @@ MAX_SOUNDS = 4096
 MAX_SAMPLES = 2048
 MAX_TABLE_PROBES = 32
 MAX_HEADER_CHECKS = 4*1024*1024
+MIN_TAIL_FRAMES = 256
 RELOCATED_BASE = 0x800000
 B1_WRAPPER = struct.pack('>III', 1, RELOCATED_BASE+12, 0)
 
@@ -825,7 +826,11 @@ def regions(image, *, context=None, check=lambda: None, progress=lambda _: None)
             padding = [at for at in range(adjacent+16, min(len(image), adjacent+64)+1, 16)
                        if not any(image[adjacent:at])]
             preceding = _preceding_dense_table(image, info)
-            bases=list(dict.fromkeys([*preferred,*short,adjacent,*padding,*anchored,*preceding,
+            # Controls can end in bytes their graph never names, with the table at the next 32-byte
+            # boundary (a toy-car racer's two banks). Every selector of hundreds of frames must fit there.
+            frames = sum(sample['encoded_size']//9 for sample in info['samples'] if sample['codec'] == 'N64 VADPCM')
+            unused_tail = [(end+31)//32*32] if frames >= MIN_TAIL_FRAMES else []
+            bases=list(dict.fromkeys([*preferred,*short,adjacent,*padding,*unused_tail,*anchored,*preceding,
                                       *([offset] if offset in file_relative else [])]))
         fits=[]
         for base in bases:

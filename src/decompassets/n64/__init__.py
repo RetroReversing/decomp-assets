@@ -286,6 +286,7 @@ def regions(image, *, context=None, **kwargs):
         uv_models,
         uv_sequences,
         uv_textures,
+        vertex_arrays,
         vol_textures,
         wad_audio,
         wad_models,
@@ -301,10 +302,11 @@ def regions(image, *, context=None, **kwargs):
         zlib_textures,
     )
     display_meshes = []
+    display_data = []
     sound_banks = audio.regions(image,context=context,**kwargs)
     sound_banks.extend(bk_audio.regions(image,**kwargs))
     pointer_banks = ptr_audio.regions(image,**kwargs)
-    known=(textures.regions(image,**kwargs)+texture_packs.regions(image,**kwargs)+display_lists.regions(image,models=display_meshes,**kwargs)
+    known=(textures.regions(image,**kwargs)+texture_packs.regions(image,**kwargs)+display_lists.regions(image,models=display_meshes,data=display_data,**kwargs)
            +ffs.regions(image,**kwargs)+ffs_models.regions(image,**kwargs)+rare_models.regions(image,**kwargs)+rare_assets.regions(image,**kwargs)+uv_textures.regions(image,**kwargs)+blast_textures.regions(image,**kwargs)+reloc_files.regions(image,**kwargs)+mainfs.regions(image,**kwargs)+mainfs_models.regions(image,**kwargs)+mainfs_animation.regions(image,**kwargs)+fla2.regions(image,**kwargs)
            +sound_banks+rare_audio.regions(image,**kwargs)+paired_audio.regions(image,**kwargs)
            +pointer_banks+ptr_audio.sequences(image,**kwargs)+models.regions(image,**kwargs)
@@ -413,6 +415,8 @@ def regions(image, *, context=None, **kwargs):
     known.extend(bnkb_audio.regions(image,**kwargs))
     known.extend(exs_images.regions(image,**kwargs))
     known.extend(exs_models.regions(image,**kwargs))
+    known.extend(display_data)
+    known.extend(vertex_arrays.regions(image,**kwargs))
     mio0_images = []
     known.extend(mio0_graphics.regions(image,images=mio0_images,**kwargs))
     known.extend(mio0_images)
