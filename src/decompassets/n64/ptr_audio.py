@@ -214,16 +214,17 @@ def _orphan_tables(image, tables, results, check):
     """A marked wave table no pointer bank was paired with: it runs to the next libmus header.
 
     An N64 arcade game keeps one more 128 KB table than it has pointer banks; its bytes would otherwise be unknown.
-    Only a table followed by another libmus header has a known end.
+    Only a table followed by another libmus header has a known end, or, for the last one, a packed RNC file whose
+    checksums hold: a late cartridge stores its pointer banks and other files packed straight after its samples.
     """
     claimed = sorted((row['offset'], row['offset']+row['size']) for row in results)
     headers = sorted([*tables, *(m.start() for m in re.finditer(re.escape(MAGIC), image))])
     for start in tables:
         check()
         after = bisect_left(headers, start+len(WAVES))
-        if after == len(headers):
+        end = headers[after] if after < len(headers) else _packed_after(image, start+len(WAVES), check)
+        if end is None:
             continue
-        end = headers[after]
         while end > start+len(WAVES) and not image[end-1]:
             end -= 1
         end = (end+7) & ~7
@@ -233,6 +234,18 @@ def _orphan_tables(image, tables, results, check):
                    media='audio', audio_kind='libmus wave table', samples=[], bank_offset=start,
                    reason='A marked WaveTables block running to the next libmus header. No pointer bank in the image '
                           'was paired with it, so its samples cannot be separated or played.')
+
+
+def _packed_after(image, start, check):
+    """Where the first intact RNC stream after `start` begins, or None."""
+    for hit in itertools.islice(RNC_HEADER.finditer(image, start, start+8*1024*1024), 64):
+        check()
+        try:
+            rnc.unpack_at(image, hit.start())
+        except (rnc.RncError, ValueError):
+            continue
+        return hit.start()
+    return None
 
 
 def regions(image, *, check=lambda:None, progress=lambda _:None):
