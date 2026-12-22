@@ -471,3 +471,14 @@ def test_a_wave_table_with_no_pointer_bank_runs_to_the_next_header():
     first, = ptr_audio.regions(image)
     assert (first['offset'], first['size'], first['confidence']) == (0, 120, 'tentative')
     assert not first['samples']
+
+
+def test_last_wave_table_ends_at_the_next_intact_packed_file():
+    from tests.test_rnc import literal_block
+    packed = literal_block(b'packed bank controls')
+    table = ptr_audio.WAVES + bytes(range(1, 241))
+    image = bytes(64) + table + packed
+    rows = ptr_audio.regions(image)
+    assert [(row['offset'], row['size']) for row in rows] == [(64, len(table))]
+    # A magic that unpacks to nothing sound is no boundary, so the table's end stays unknown.
+    assert ptr_audio.regions(bytes(64) + table + b'RNC\x01' + bytes(32)) == []
