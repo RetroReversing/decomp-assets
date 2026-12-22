@@ -278,6 +278,7 @@ def regions(image, *, context=None, **kwargs):
         sized_archive_audio,
         sized_directories,
         sized_lz_catalog,
+        sized_lzss,
         sn64,
         sn64_compressed,
         sprite_constructor,
@@ -428,6 +429,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(ead_direct_audio.regions(image,**kwargs))
     known.extend(early_ial_audio.regions(image,**kwargs))
     known.extend(bnkb_audio.regions(image,**kwargs))
+    known.extend(sized_lzss.regions(image,**kwargs))
     known.extend(ea_big.regions(image,**kwargs))
     known.extend(exs_images.regions(image,**kwargs))
     known.extend(exs_models.regions(image,**kwargs))
