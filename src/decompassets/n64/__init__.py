@@ -4,6 +4,9 @@
 - counted_directories.py: little-endian offset and size directories.
 - sized_directories.py: paired and contiguous big-endian file directories, back-to-back level files.
 - named_directories.py: containers of files named in a string table.
+- burp_archives.py: archives of raw-deflate and stored members.
+- psbi_files.py: files of chained compressed lumps.
+- extent_tables.py: resources the program lists by their start and end.
 - constructed_resource_textures.py: indexed packed textures identified by loader and drawing code.
 - indexed_archive_textures.py: indexed textures and palettes in closed archive display lists.
 - runtime_packed_tiles.py: captured CI4 tiles in bounded byte-coded resources.
@@ -106,6 +109,7 @@ def regions(image, *, context=None, **kwargs):
         borg_dcm,
         borg_models,
         bounded_lz_models,
+        burp_archives,
         cartridge_scores,
         chunked_package_images,
         chunked_polygon_meshes,
@@ -134,6 +138,7 @@ def regions(image, *, context=None, **kwargs):
         eurocom,
         exs_images,
         exs_models,
+        extent_tables,
         f3dex_tiles,
         fat_models,
         fat_textures,
@@ -223,6 +228,7 @@ def regions(image, *, context=None, **kwargs):
         parallel_midi,
         prefixed_texture_catalog,
         prefixed_texture_models,
+        psbi_files,
         ptr_audio,
         ptr_audio_v1,
         rare_assets,
@@ -372,6 +378,9 @@ def regions(image, *, context=None, **kwargs):
     known.extend(counted_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(sized_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(named_directories.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(burp_archives.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(psbi_files.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(extent_tables.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(uv_forms.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(diet_audio.regions(image,**kwargs))
     known.extend(relative_textures.regions(image,**kwargs))
