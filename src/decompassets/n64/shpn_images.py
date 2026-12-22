@@ -1,5 +1,10 @@
 """Indexed and direct-color images in bounded SHPN containers."""
+import bisect
+
 from .. import formats, refpack
+
+MIN_BANKS = 4  # compressed texture banks before the other streams of a cartridge are claimed
+MIN_STREAM = 64  # expanded bytes: shorter exact decodes can happen by chance
 
 LAYOUT = 'refpack-shpn-images'
 RAW_LAYOUT = 'shpn-images'
@@ -140,6 +145,42 @@ def regions(image, *, check=lambda: None, **kwargs):
                           reason='The container bounds each indexed image and its inline or named shared palette.',
                           preview_settings=dict(format='auto', source='rom', offset=start, frame=0)))
         at = start+size
+    return found
+
+
+def streams(image, assets, *, check=lambda: None, **kwargs):
+    """The other RefPack streams of a cartridge that keeps its textures in them: fonts, pages and overlays.
+
+    A stream proves its own extent (every command in bounds, a stop command exactly at the declared size), but says
+    nothing about what it holds, so it is only claimed beside several compressed texture banks and where no other
+    recogniser claimed any of it."""
+    if sum(asset.get('layout') == LAYOUT for asset in assets) < MIN_BANKS:
+        return []
+    claimed = sorted((a['offset'], a['offset']+a['size']) for a in assets if a.get('size'))
+    starts = [lo for lo, _ in claimed]
+    ends = []
+    for _, hi in claimed:
+        ends.append(max(ends[-1], hi) if ends else hi)
+    found = []
+    at = 0
+    while (at := image.find(b'\x10\xfb', at)) >= 0:
+        start = at
+        at += 2
+        i = bisect.bisect_right(starts, start)
+        if i and ends[i-1] > start:
+            continue
+        check()
+        try:
+            data, consumed = refpack.unpack(memoryview(image)[start:])
+        except (ValueError, IndexError):
+            continue
+        if len(data) < MIN_STREAM or i < len(starts) and starts[i] < start+consumed:
+            continue
+        found.append(dict(offset=start, size=consumed, kind='compressed', label=f'RefPack stream ({len(data):,} bytes expanded)',
+                          confidence='validated', expanded_size=len(data),
+                          reason='Every command stays in bounds and the stop command lands on the declared size. '
+                                 'What the expanded bytes hold is not identified.'))
+        at = start+consumed
     return found
 
 
