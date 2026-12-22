@@ -27,6 +27,8 @@ MAX_TEXTURES = 20000
 
 G_SETTIMG, G_SETTILE, G_LOADBLOCK, G_LOADTILE, G_LOADTLUT, G_SETTILESIZE = 0xFD, 0xF5, 0xF3, 0xF4, 0xF0, 0xF2
 END_LISTS = (0xB8, 0xDF)
+# The opcodes of Fast3D, F3DEX, F3DEX2 and the RDP that a list can hold.
+COMMANDS = frozenset(range(0x01, 0x0A)) | frozenset(range(0xB0, 0xC0)) | frozenset((0xD7, 0xD8, 0xD9, 0xDA, 0xDB, 0xDC, 0xDE, 0xDF, 0xE1, 0xE2, 0xE3)) | frozenset(range(0xE4, 0x100))
 # Triangles (Fast3D/F3DEX, F3DEX2), texture rectangles and list ends: a tile set before them is used.
 DRAWS = (0xBF, 0xB1, 0xB5, 0x05, 0x06, 0x07, 0xE4, 0xE5) + END_LISTS
 FORMATS = {(0, 2): 'rgba5551-be', (0, 3): 'rgba8888', (2, 0): 'ci4', (2, 1): 'ci8',
@@ -301,10 +303,53 @@ def mapped_files(image, *, check=lambda: None, progress=lambda _: None):
             yield group, displacements, evidence.words
 
 
-def regions(image, *, check=lambda: None, progress=lambda _: None, models=None):
-    """Textures named by uncompressed display lists with a resolved placement."""
-    textures = {}
+def _extents(image, group, displacements, extents):
+    """What a placed file's lists occupy and name: the lists that run to their end, and the vertices, texels
+    and palettes they load. `extents` collects (start, end) pairs by what they are."""
+    for start in _starts(image, group):
+        found, timg = [], None
+        for at in range(start, min(len(image)-7, start+8*4096), 8):
+            w0, w1 = struct.unpack_from('>II', image, at)
+            cmd = w0 >> 24
+            if cmd not in COMMANDS and (w0 or w1):break
+            space, count = _space(w1), _vertex_count(w0)
+            where = None if space not in displacements else (w1 & 0xFFFFFF) + displacements[space]
+            if count and where is not None:found.append(('vertices', where, 16*count))
+            elif cmd == G_SETTIMG and where is not None:timg = (where, (w0 >> 19) & 3)
+            elif cmd == G_LOADBLOCK and timg:found.append(('texels', timg[0], (((w1 >> 12) & 0xFFF)+1)*BITS[timg[1]]//8))
+            elif cmd == G_LOADTLUT and timg:found.append(('palette', timg[0], 2*(((w1 >> 14) & 0x3FF)+1)))
+            if cmd in END_LISTS and not w0 & 0xFFFFFF and not w1:
+                if at > start:
+                    extents.setdefault('list', []).append((start, at+8))
+                    for what, offset, size in found:
+                        if 0 <= offset <= len(image)-size:extents.setdefault(what, []).append((offset, offset+size))
+                break
+
+
+def _data_regions(extents):
+    """One region for each stretch of the cartridge that touching extents of one kind cover."""
+    names = dict(list=('data', 'Display lists'), vertices=('3d model', 'Vertices loaded by display lists'),
+                 texels=('data', 'Texels loaded by display lists'), palette=('palette', 'Palettes loaded by display lists'))
+    results = []
+    for what, (kind, label) in names.items():
+        merged = []
+        for start, end in sorted(extents.get(what, ())):
+            if merged and start <= merged[-1][1]:merged[-1][1] = max(merged[-1][1], end)
+            else:merged.append([start, end])
+        results += [dict(offset=start, size=end-start, kind=kind, confidence='inferred', label=label,
+                         reason='Named by display lists whose load address was inferred from where their vertices and '
+                                'list pointers agree. Runtime use is not established.')
+                    for start, end in merged]
+    return results
+
+
+def regions(image, *, check=lambda: None, progress=lambda _: None, models=None, data=None):
+    """Textures named by uncompressed display lists with a resolved placement.
+
+    `models` collects the meshes they draw, and `data` the bytes they occupy and name."""
+    textures, extents = {}, {}
     for group, displacements, pointers in mapped_files(image, check=check, progress=progress):
+        if data is not None:_extents(image, group, displacements, extents)
         if models is not None:
             from .display_meshes import regions as meshes
 
@@ -324,6 +369,7 @@ def regions(image, *, check=lambda: None, progress=lambda _: None, models=None):
             if palette is not None:entry['palettes'].setdefault(palette, (found['palette_entries'], found['palette_format']))
             entry['lists'].add(found['at'])
             if len(textures) >= MAX_TEXTURES:break
+    if data is not None:data.extend(_data_regions(extents))
     results = []
     for (offset, fmt, width, height), found in sorted(textures.items()):
         palettes = sorted(found['palettes'].items())

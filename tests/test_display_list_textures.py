@@ -113,3 +113,13 @@ def test_end_list_command_is_not_used_as_a_vertex(opcode):
     evidence = display_lists._Evidence(image, lambda: None)
     assert not evidence.fits([(0x20, 1)], 0)
     assert evidence.fits([(0x30, 1)], 0)
+
+
+def test_the_lists_and_what_they_load_are_reported_as_data():
+    image, texture, palette = build()
+    data = []
+    display_lists.regions(image, data=data)
+    found = {region['label']: region for region in data}
+    assert found['Palettes loaded by display lists']['offset'] == palette
+    assert found['Texels loaded by display lists']['offset'] == texture
+    assert found['Display lists']['confidence'] == 'inferred' and found['Vertices loaded by display lists']['kind'] == '3d model'
