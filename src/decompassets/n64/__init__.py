@@ -3,6 +3,7 @@
 - textures.py: indexed texture banks (CI4/CI8, RGBA32, the six-level RGBA16 mipmap layout), raw or RNC-packed.
 - counted_directories.py: little-endian offset and size directories.
 - sized_directories.py: paired and contiguous big-endian file directories, back-to-back level files.
+- named_directories.py: containers of files named in a string table.
 - constructed_resource_textures.py: indexed packed textures identified by loader and drawing code.
 - indexed_archive_textures.py: indexed textures and palettes in closed archive display lists.
 - runtime_packed_tiles.py: captured CI4 tiles in bounded byte-coded resources.
@@ -194,6 +195,7 @@ def regions(image, *, context=None, **kwargs):
         mwo_graphics,
         named_adpcm,
         named_cmp_textures,
+        named_directories,
         named_file_effects,
         named_file_models,
         named_file_textures,
@@ -368,6 +370,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(lzss_image_tables.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(counted_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(sized_directories.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(named_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(uv_forms.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(diet_audio.regions(image,**kwargs))
     known.extend(relative_textures.regions(image,**kwargs))
