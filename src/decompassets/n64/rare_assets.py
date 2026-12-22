@@ -1,5 +1,6 @@
 """Textures in eight-byte asset directories with size-prefixed Rare deflate."""
 
+import bisect
 import re
 import struct
 import zlib
@@ -11,6 +12,9 @@ from .display_meshes import geometry
 from .rare_models import MAX_ASSETS, MAX_EXPANDED, MAX_MODEL, MODEL, TYPES
 
 TEXTURES = 'rare-directory-textures'
+MEMBER = 'rare-directory-member'
+TABLE = 'rare-asset-directory'
+STORED = 'rare-directory-stored'
 MESH = 'rare-directory-mesh'
 SEQUEL_MESH = 'rare-directory-f3dex2-mesh'
 
@@ -31,14 +35,17 @@ def directories(image,check):
                   for index,((offset,flags,_),following) in enumerate(pairwise(rows))
                   if flags and offset < following[0]]
         if len(packed) >= 16 and all(image[start:start+2] == b'\x11\x72' for _,start,_ in packed):
-            yield packed
+            stored = [(index,base+offset,base+following[0])
+                      for index,((offset,flags,_),following) in enumerate(pairwise(rows))
+                      if not flags and offset < following[0]]
+            yield at, base, packed, stored
 
 
 def inflate(data):
     if len(data) < 8 or data[:2] != b'\x11\x72':
         return None
     size = int.from_bytes(data[2:6],'big')
-    if not 0 < size <= MAX_MODEL:
+    if not 0 <= size <= MAX_MODEL:
         return None
     stream = zlib.decompressobj(-15)
     try:
@@ -156,10 +163,67 @@ def mesh_region(index, at, end, model, *, modern=False):
                 preview_settings=dict(source='rom',format='auto',offset=at))
 
 
+def member_region(index, at, end, model):
+    """A slot that inflates to its declared size but has no richer reading: text, maps, animations and the rest."""
+    return dict(offset=at,size=end-at,kind='compressed',media='metadata',layout=MEMBER,label=f'Asset {index}',
+                confidence='validated',asset_index=index,expanded_bytes=len(model),
+                preview_settings=dict(source='rom',format='auto',offset=at),
+                reason='The asset directory slot holds a deflate stream that inflates to its declared size.')
+
+
+def stored_region(index, at, end):
+    return dict(offset=at,size=end-at,kind='data',media='metadata',layout=STORED,label=f'Asset {index}',
+                confidence='validated',asset_index=index,preview_settings=dict(source='rom',format='auto',offset=at),
+                reason='The asset directory lists this slot as stored without compression.')
+
+
+def table_region(at, base, count):
+    return dict(offset=at,size=base-at,kind='pointer table',media='metadata',layout=TABLE,label='Asset directory',
+                confidence='validated',entries=count,preview_settings=dict(source='rom',format='auto',offset=at),
+                reason='The directory lists bounded, ascending asset slots that begin with the compression header.')
+
+
+def loose_streams(image, spans, check):
+    """Streams with the same header outside the directory: the game's compressed code and data overlays.
+
+    One counts only when it inflates to exactly the size it declares. When its bytes also sit later in the image,
+    as they do in an analysis image with the overlays unpacked, it is named a packed program image.
+    """
+    spans = sorted(spans)
+    starts = [start for start,_ in spans]
+    end = 0
+    for hit in re.finditer(rb'\x11\x72',image):
+        check()
+        at = hit.start()
+        near = bisect.bisect_right(starts,at)-1
+        if at < end or (near >= 0 and at < spans[near][1]) or at+8 > len(image):
+            continue
+        size = int.from_bytes(image[at+2:at+6],'big')
+        if not 16 <= size <= MAX_MODEL:
+            continue
+        stream = zlib.decompressobj(-15)
+        chunk = memoryview(image)[at+6:at+6+size+size//1000+1024]
+        try:
+            data = stream.decompress(chunk,size+1)
+        except zlib.error:
+            continue
+        if not stream.eof or len(data) != size:
+            continue
+        end = at+6+len(chunk)-len(stream.unused_data)
+        program = image.find(data,end) >= 0
+        yield dict(offset=at,size=end-at,kind='compressed',media='metadata',layout=MEMBER,
+                   label='Packed program image' if program else 'Compressed stream',confidence='validated',
+                   expanded_bytes=size,preview_settings=dict(source='rom',format='auto',offset=at),
+                   reason='The stream inflates to its declared size'+
+                          (' and an unpacked copy of it is in the image.' if program else '.'))
+
+
 def regions(image, *, check=lambda: None, progress=lambda _: None):
     results = []
     expanded = 0
-    for directory in directories(image,check):
+    for table, base, directory, stored in directories(image,check):
+        results.append(table_region(table, base, (base-table-8)//8))
+        results.extend(stored_region(index,at,end) for index,at,end in stored)
         for index,at,end in directory:
             if not index%64:
                 check()
@@ -170,9 +234,12 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
             expanded += len(model)
             if expanded > MAX_EXPANDED:
                 return results
-            if mesh := mesh_region(index,at,end,model):
+            mesh = mesh_region(index,at,end,model)
+            if mesh:
                 results.append(mesh)
             if not (items := textures(model)):
+                if not mesh:
+                    results.append(member_region(index,at,end,model))
                 continue
             first = items[0]
             results.append(dict(offset=at,size=end-at,kind='image',layout=TEXTURES,confidence='validated',
@@ -180,11 +247,27 @@ def regions(image, *, check=lambda: None, progress=lambda _: None):
                                 palettes=first['palettes'],levels=first['levels'],
                                 reason='The checked asset slot expands to a model with bounded texture and palette records.',
                                 preview_settings={**first['preview_settings'],'source':'rom','offset':at}))
+    if results:
+        results.extend(loose_streams(image,[(row['offset'],row['offset']+row['size']) for row in results],check))
     return results
 
 
 def preview(image,asset,selection):
     at = asset['offset']
+    if asset['layout'] == STORED:
+        return dict(media='metadata', title=asset['label'],
+                    fields={'Stored bytes': asset['size'], 'First bytes': image[at:at+16].hex(' ')},
+                    note=asset['reason'], settings=asset['preview_settings'])
+    if asset['layout'] == TABLE:
+        return dict(media='metadata', title=asset['label'], fields={'Assets': asset['entries']}, note=asset['reason'],
+                    settings=asset['preview_settings'])
+    if asset['layout'] == MEMBER:
+        model = inflate(image[at:at+asset['size']])
+        if model is None:
+            raise AssetError('The compressed asset changed. Scan ROM Explorer again.')
+        return dict(media='metadata', title=asset['label'],
+                    fields={'Stored bytes': asset['size'], 'Unpacked bytes': len(model), 'First bytes': model[:16].hex(' ')},
+                    note=asset['reason'], settings=asset['preview_settings'])
     model = inflate(image[at:at+asset['size']])
     if model and asset['layout'] == MESH:
         return mesh_preview(model,asset,selection)
