@@ -118,3 +118,17 @@ def test_independently_compressed_pixels_decode_with_inline_palette():
     assert base64.b64decode(result['data_url'].split(',')[1]).startswith(b'\x89PNG')
     image[40] = 0
     assert not shpn_images.regions(image)
+
+
+def test_other_streams_are_claimed_only_beside_several_compressed_banks():
+    stream = literal(bytes(range(64)))
+    image = bytes(8) + stream
+    bank = dict(layout=shpn_images.LAYOUT, offset=len(image), size=4)
+    assert shpn_images.streams(image, [bank]*(shpn_images.MIN_BANKS-1)) == []
+    banks = [bank]*shpn_images.MIN_BANKS
+    found, = shpn_images.streams(image, banks)
+    assert (found['offset'], found['size'], found['expanded_size']) == (8, len(stream), 64)
+    # claimed by another asset, too short to prove itself, or truncated: left alone
+    assert shpn_images.streams(image, banks + [dict(offset=10, size=4)]) == []
+    assert shpn_images.streams(literal(bytes(16)), banks) == []
+    assert shpn_images.streams(image[:-2], banks) == []

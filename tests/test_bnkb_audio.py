@@ -51,6 +51,7 @@ def test_ea_xa_sample_preview_and_bank_bounds():
     data = pcm_fixture()
     bank, = bnkb_audio.regions(data)
     assert bank['samples'][0]['codec'] == 'EA-XA'
+    assert bank['size'] == 0x40 + 15  # the headers and the sample data they state
     result = bnkb_audio.preview(data, bank, {})
     with wave.open(io.BytesIO(base64.b64decode(result['data_url'].split(',')[1]))) as output:
         assert output.getframerate() == 16000 and output.getnframes() == 28
@@ -67,3 +68,17 @@ def test_ea_xa_missing_rate_is_identified_as_default():
     assert bank['samples'][0]['rate'] == 22050
     assert bank['samples'][0]['rate_inferred']
     assert 'defaults' in bank['reason']
+
+
+def test_bank_in_an_undecoded_codec_still_claims_its_sample_data():
+    data = pcm_fixture()
+    data[data.find(b'\x83\x01\x07') + 2] = 9  # EA's speech codec: no decoder, but the header gives the extent
+    bank, = bnkb_audio.regions(data)
+    assert (bank['offset'], bank['size']) == (0, 0x40 + 15)
+    assert 'samples' not in bank and 'not decoded' in bank['label']
+    data[24:26] = b'XX'  # an instrument pointing at no PT record proves nothing
+    assert bnkb_audio.regions(data) == []
+    data = pcm_fixture()
+    data[data.find(b'\x83\x01\x07') + 2] = 9
+    data[12:16] = (0x1000).to_bytes(4, 'big')  # sample data past the end of the image
+    assert bnkb_audio.regions(data) == []

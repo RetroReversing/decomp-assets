@@ -29,6 +29,15 @@ def regions(image, *, check=lambda: None, **kwargs):
             pointers.append(target if rel else 0)
         if len(pointers) != count:
             continue
+        # A version 4 header also states the sample data's length. When every instrument points at a PT record,
+        # the bank's extent is proven even if its speech codec (9, MicroTalk) is one the reader can't decode.
+        wave_size = int.from_bytes(image[start+12:start+16], 'big') if image[start+4] == 4 else 0
+        undecoded = (dict(offset=start, size=waves+wave_size, kind='audio',
+                          label=f'BNKb sample bank ({count} instruments, codec not decoded)', confidence='validated',
+                          reason='Every instrument points at a PT record, and the header states the length of the '
+                                 'sample data that follows. The samples use EA codec 9, which is not decoded yet.')
+                     if (wave_size and any(pointers) and start+waves+wave_size <= len(image)
+                         and any(b'\x83\x01\x09' in image[p:p+200] for p in pointers if p)) else None)
         entries = {}
         ends = sorted({p for p in pointers if p} | {start+waves})
         for p in ends[:-1]:
@@ -79,11 +88,15 @@ def regions(image, *, check=lambda: None, **kwargs):
                                       rate=frequency, codec='N64 VADPCM', predictors=predictors,
                                       book_offset=p+book+10)
         if not entries:
+            if undecoded:
+                result.append(undecoded)
             continue
         samples = sorted(entries.values(), key=lambda s: s['offset'])
         for i, sample in enumerate(samples, 1):
             sample['label'] = f'Sample {i}'
-        result.append(dict(offset=start, size=waves, kind='audio', media='audio', layout=LAYOUT,
+        # The sample data follows the headers: claim it with the bank, or it shows as unknown bytes.
+        size = waves+wave_size if wave_size and start+waves+wave_size <= len(image) else waves
+        result.append(dict(offset=start, size=size, kind='audio', media='audio', layout=LAYOUT,
                            audio_kind='sample bank', label=f'BNKb sample bank ({len(samples)} samples)',
                            confidence='validated', samples=samples,
                            reason=('Instrument records locate their samples and codecs. ' 
