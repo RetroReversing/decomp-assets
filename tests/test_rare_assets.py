@@ -28,7 +28,7 @@ def fixture():
 
 def test_directory_member_supports_texture_and_model_views():
     image = fixture()
-    model, texture, *_ = rare_assets.regions(image)
+    _, model, texture, *_ = rare_assets.regions(image)
     assert model['offset'] == texture['offset']
     assert rare_assets.preview(image, model, {})['triangles'] == 1
     assert rare_assets.preview(image, texture, {})['mime'] == 'image/png'
@@ -50,3 +50,35 @@ def test_f3dex2_vertex_store_uses_count_in_the_model_header():
     assert rare_assets.mesh_preview(model,asset,{})['triangles'] == 1
     struct.pack_into('>H', model, 0x46, 2)
     assert rare_assets.mesh_region(1,0,len(model),model,modern=True) is None
+
+
+def test_every_compressed_slot_and_the_directory_are_accounted_for():
+    image = fixture()
+    plain = b'THE END\0'
+    encoder = zlib.compressobj(wbits=-15)
+    member = b'\x11\x72'+len(plain).to_bytes(4, 'big')+encoder.compress(plain)+encoder.flush()
+    count = 18
+    size = len(image)
+    rows = list(struct.iter_unpack('>IHH', image[8:8+8*17]))
+    slot = (size-8-8*17)//16
+    table = struct.pack('>II', count, 0xffffffff)
+    offsets = [row[0] for row in rows[:16]]+[16*slot, 16*slot+len(member)]
+    table += b''.join(struct.pack('>IHH', offset, 1, 0) for offset in offsets)
+    image = table+image[8+8*17:]+member
+    found = rare_assets.regions(image)
+    directory = found[0]
+    assert (directory['offset'], directory['size']) == (0, 8+8*count)
+    extra = [r for r in found if r['layout'] == rare_assets.MEMBER]
+    assert [r['expanded_bytes'] for r in extra] == [len(plain)]
+    assert extra[0]['offset']+extra[0]['size'] == len(image)
+    assert rare_assets.preview(image, extra[0], {})['fields']['Unpacked bytes'] == len(plain)
+
+
+def test_streams_outside_the_directory_count_only_when_they_fill_their_declared_size():
+    plain = bytes(range(64))
+    encoder = zlib.compressobj(wbits=-15)
+    packed = b'\x11\x72'+len(plain).to_bytes(4, 'big')+encoder.compress(plain)+encoder.flush()
+    short = packed[:2]+(65).to_bytes(4, 'big')+packed[6:]
+    image = fixture()+bytes(8)+short+bytes(8)+packed+plain
+    found = [r for r in rare_assets.regions(image) if r['label'] in ('Packed program image', 'Compressed stream')]
+    assert [(r['label'], r['size']) for r in found] == [('Packed program image', len(packed))]

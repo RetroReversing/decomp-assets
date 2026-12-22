@@ -1116,7 +1116,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == indexed_deflate_models.LAYOUT:return indexed_deflate_models.preview(data,asset,selection)
     if asset.get('layout') == indexed_be_textures.LAYOUT:return indexed_be_textures.preview(data,asset,selection)
     if asset.get('layout') == indexed_deflate_models.TEXTURE:return indexed_deflate_models.preview_texture(data,asset,selection)
-    if asset.get('layout') in (rare_assets.TEXTURES, rare_assets.MESH):return rare_assets.preview(data,asset,selection)
+    if asset.get('layout') in (rare_assets.TEXTURES, rare_assets.MESH, rare_assets.MEMBER, rare_assets.TABLE, rare_assets.STORED):return rare_assets.preview(data,asset,selection)
     if asset.get('layout') in ('rare-model', rare_assets.SEQUEL_MESH):return rare_models.preview(data,asset,selection)
     if asset.get('font_layout')=='native-i4-pointer-glyphs':return fonts.preview(data,asset,selection)
     if asset.get('layout') == 'runtime-libmus-controls':
