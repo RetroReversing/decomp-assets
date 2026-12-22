@@ -86,6 +86,7 @@ def regions(image, *, context=None, **kwargs):
         arithmetic_assets,
         arithmetic_descriptors,
         audio,
+        lzss_image_tables,
         b1_speech,
         be_iwad_audio,
         be_iwad_images,
@@ -358,6 +359,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(b1_speech.regions(image,**kwargs))
     known.extend(display_meshes)
     known.extend(bind.regions(image,**kwargs))
+    known.extend(lzss_image_tables.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(diet_audio.regions(image,**kwargs))
     known.extend(relative_textures.regions(image,**kwargs))
     known.extend(compact_mio_textures.regions(image,**kwargs))
