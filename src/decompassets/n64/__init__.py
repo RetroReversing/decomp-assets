@@ -42,6 +42,7 @@
 - sbnk_audio.py: bounded predictive samples in rate-labelled SBNK sound banks.
 - runtime_ptr_audio.py: relocated libmus controls captured in RAM.
 - rare_models.py: model textures in a deflated asset table.
+- doubled_size_deflate.py: raw-deflate files behind a header stating the expanded size twice.
 - zlib_meshes.py: packed vertex batches and triangles in checked zlib members.
 - zlib_textures.py: RGBA sprites and textures with dimensions recorded inside zlib members.
 - gzip_meshes.py: geometry in paired gzip vertex and Fast3D display-list members.
@@ -88,7 +89,7 @@ def regions(image, *, context=None, **kwargs):
     tables from the constant arguments of alBnkfNew calls (`read_code`). `check` (called often,
     raise to stop) and `progress` (given a dict) are passed to each recogniser.
     """
-    from .. import ea_big
+    from .. import ea_big, mpeg_video
     from . import (
         adjacent_display_models,
         aki_models,
@@ -133,6 +134,7 @@ def regions(image, *, context=None, **kwargs):
         dialogue_links,
         diet_audio,
         display_lists,
+        doubled_size_deflate,
         ead_direct_audio,
         early_ial_audio,
         embedded_ci8,
@@ -449,6 +451,8 @@ def regions(image, *, context=None, **kwargs):
     known.extend(bnkb_audio.regions(image,**kwargs))
     known.extend(sized_lzss.regions(image,**kwargs))
     known.extend(ea_big.regions(image,**kwargs))
+    known.extend(mpeg_video.regions(image,**kwargs))
+    known.extend(doubled_size_deflate.regions(image,**kwargs))
     known.extend(exs_images.regions(image,**kwargs))
     known.extend(exs_models.regions(image,**kwargs))
     known.extend(display_data)
