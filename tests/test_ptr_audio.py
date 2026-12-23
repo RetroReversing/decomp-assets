@@ -501,3 +501,12 @@ def test_an_uncompressed_effects_directory_after_the_waves_is_bounded():
     broken[start+len(effects)-1] ^= 0x7f  # the lookup now names no wave of this bank
     assert not [row for row in libmus_song.regions(bytes(broken), [bank])
                 if row['layout'] == 'libmus-binary-effects']
+
+
+def test_a_studio_tagged_wave_table_ends_at_the_next_sized_lzss_stream():
+    table = b'Abc WaveTables \0' + bytes(range(1, 241))
+    # Four literals: the stream states sixteen bytes and a flag byte heads each eight.
+    stream = b'LZSS' + (16).to_bytes(4, 'little') + (b'\xff' + b'abcdefgh') * 2
+    rows = ptr_audio.regions(bytes(64) + table + stream)
+    assert [(row['offset'], row['size'], row['label']) for row in rows] == [(64, len(table), 'libmus wave table')]
+    assert ptr_audio.regions(bytes(64) + table + b'LZSS' + bytes(32)) == []
