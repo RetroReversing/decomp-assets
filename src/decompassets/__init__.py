@@ -6,6 +6,7 @@
 - rnc.py: Rob Northen ProPack (RNC methods 1 and 2) unpacking, checksums and repacking.
 - n64/: Nintendo 64 recognisers (textures, audio banks, models, animation, fonts, resource directories);
   `decompassets.n64.regions` runs them all.
+- gba/: Game Boy Advance recognisers (LZW streams, DPAK archives, GAX sound); `decompassets.gba.regions`.
 
 Everything here reads bytes and returns plain dicts. It never writes a game file, runs a tool or downloads.
 """
