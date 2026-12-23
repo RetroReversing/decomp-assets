@@ -5,7 +5,8 @@
 - sized_directories.py: paired and contiguous big-endian file directories, back-to-back level files.
 - named_directories.py: containers of files named in a string table.
 - tagged_archives.py: offset archives of tagged members and directories of 16-byte file records, with their
-  LZO1X members, pictures, palettes and textures.
+  LZO1X members, pictures, palettes and textures, songs and sound samples.
+- tagged_songs.py: the songs, sound effects and command streams of those archives.
 - burp_archives.py: archives of raw-deflate and stored members.
 - psbi_files.py: files of chained compressed lumps.
 - extent_tables.py: resources the program lists by their start and end.

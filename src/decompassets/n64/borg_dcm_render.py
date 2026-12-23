@@ -60,7 +60,7 @@ def render(instruments, events, samples):
             position += step
             work += 1
         if work > RATE*MAX_SECONDS*32:
-            raise AssetError('The Borg sequence exceeds the mixing limit.')
+            raise AssetError('The sequence exceeds the mixing limit.')
         voice.position = position
 
     for event in events:
@@ -85,7 +85,7 @@ def render(instruments, events, samples):
     for voice in voices.values():
         advance(voice, duration)
     if not work:
-        raise AssetError('This Borg sequence contains no playable samples in the preview window.')
+        raise AssetError('This sequence contains no playable samples in the preview window.')
     peak = max(32768, max(map(abs, left)), max(map(abs, right)))
     pcm = array('h', (round(value*32000/peak) for pair in zip(left, right) for value in pair))
     if sys.byteorder != 'little':
