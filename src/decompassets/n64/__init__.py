@@ -47,6 +47,7 @@
 - runtime_ptr_audio.py: relocated libmus controls captured in RAM.
 - rare_models.py: model textures in a deflated asset table.
 - doubled_size_deflate.py: raw-deflate files behind a header stating the expanded size twice.
+- aligned_deflate.py: headerless deflate files whose expanded sizes the program lists.
 - zlib_meshes.py: packed vertex batches and triangles in checked zlib members.
 - zlib_textures.py: RGBA sprites and textures with dimensions recorded inside zlib members.
 - gzip_meshes.py: geometry in paired gzip vertex and Fast3D display-list members.
@@ -98,6 +99,7 @@ def regions(image, *, context=None, **kwargs):
         adjacent_display_models,
         aki_models,
         aki_textures,
+        aligned_deflate,
         archived_models,
         arithmetic_assets,
         arithmetic_descriptors,
@@ -464,6 +466,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(sized_lzss.regions(image,**kwargs))
     known.extend(ea_big.regions(image,**kwargs))
     known.extend(mpeg_video.regions(image,**kwargs))
+    known.extend(aligned_deflate.regions(image,**kwargs))
     known.extend(doubled_size_deflate.regions(image,**kwargs))
     known.extend(exs_images.regions(image,**kwargs))
     known.extend(exs_models.regions(image,**kwargs))
