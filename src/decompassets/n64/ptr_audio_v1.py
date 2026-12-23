@@ -61,17 +61,29 @@ def regions(image, *, check=lambda: None, **kwargs):
         base = fits[0]
         rows = [dict(s, offset=base+s['relative_offset'], label=f'Sample {i+1}', preview_available=True)
                 for i, s in enumerate(info['samples'])]
-        found.append(dict(offset=at, size=info['size'], kind='audio', media='audio', layout=LAYOUT,
-                          label='libmus sample bank', confidence='validated', audio_kind='sample bank',
-                          table_confidence='validated', rate_basis='Preview rate',
-                          sample_count=len(rows), samples=rows, table_offset=base,
-                          reason='Every pointer, predictor book, loop and ADPCM frame fits the uniquely matching marked wave table. Preview rate is adjustable.',
+        common = dict(kind='audio', media='audio', layout=LAYOUT, audio_kind='sample bank', bank_offset=at,
+                      table_confidence='validated', rate_basis='Preview rate', table_offset=base,
+                      reason='Every pointer, predictor book, loop and ADPCM frame fits the uniquely matching marked wave table. Preview rate is adjustable.')
+        found.append(dict(common, offset=at, size=info['size'], label='libmus sample bank', confidence='validated',
+                          sample_count=len(rows), samples=rows,
                           preview_settings=dict(source='rom', format='auto', offset=at)))
+        # The waves themselves, or megabytes of a checked table stay unknown in the map.
+        seen = set()
+        for row in rows:
+            if row['offset'] in seen:
+                continue
+            seen.add(row['offset'])
+            found.append(dict(common, offset=row['offset'], size=row['size'], label=f"libmus sample {row['instrument']+1}",
+                              confidence='validated', sample_count=1, samples=[row],
+                              preview_settings=dict(source='rom', format='auto', offset=row['offset'])))
     return found
 
 
 def preview(image, asset, selection):
-    info = bank(image, asset['offset'])
+    info = bank(image, asset.get('bank_offset', asset['offset']))
+    if info is not None and asset['offset'] != info['offset']:
+        rows = [s for s in info['samples'] if asset['table_offset']+s['relative_offset'] == asset['offset']]
+        info = dict(info, samples=rows[:1]) if rows else None
     if info is None or len(info['samples']) != asset['sample_count']:
         raise formats.AssetError('The pointer bank changed. Rescan ROM Explorer.')
     rate = formats.integer(selection.get('rate', 22050), 'Sample rate', 1000, 192000)

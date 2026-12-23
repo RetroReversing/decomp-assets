@@ -17,7 +17,7 @@ def fixture():
 def test_v1_bank_requires_complete_books_and_matching_frames():
     data = fixture()
     rows = ptr_audio_v1.regions(data)
-    assert len(rows) == 1 and rows[0]['sample_count'] == 1
+    assert [row['sample_count'] for row in rows] == [1, 1]
     assert rows[0]['rate_basis'] == 'Preview rate'
     assert ptr_audio_v1.preview(data, rows[0], {})['mime'] == 'audio/wav'
     data[144] = 1
@@ -25,3 +25,10 @@ def test_v1_bank_requires_complete_books_and_matching_frames():
     data = fixture()
     struct.pack_into('>I', data, 40, 9000)
     assert ptr_audio_v1.bank(data, 0) is None
+
+
+def test_v1_claims_each_wave_and_previews_it():
+    data = fixture()
+    bank, sample = ptr_audio_v1.regions(data)
+    assert (sample['offset'], sample['size'], sample['bank_offset']) == (144, 18, 0)
+    assert ptr_audio_v1.preview(data, sample, {})['mime'] == 'audio/wav'

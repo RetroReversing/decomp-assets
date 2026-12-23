@@ -570,15 +570,16 @@ def _preceding_dense_table(image, info):
             or ranges[0][0] != 0
             or any(not 0 <= b[0]-a[1] <= 7 for a,b in zip(ranges,ranges[1:]))):
         return []
-    end = (ranges[-1][1]+15) & ~15
-    base = info['offset']-end
-    if base < 0 or base % 16:
-        return []
+    # A control can start on an eight-byte boundary, so the table's padding before it may be shorter
+    # than sixteen bytes (a tank game's 2 MB table ends four bytes before its control).
     gaps = [(a[1],b[0]) for a,b in zip(ranges,ranges[1:])]
-    gaps.append((ranges[-1][1],end))
-    if any(any(image[base+a:base+b]) for a,b in gaps):
-        return []
-    return [base]
+    for round_to in (16, 8):
+        end = (ranges[-1][1]+round_to-1) & -round_to
+        base = info['offset']-end
+        if base >= 0 and not base % 16 and not any(
+                any(image[base+a:base+b]) for a,b in [*gaps, (ranges[-1][1],end)]):
+            return [base]
+    return []
 
 
 def _named_audio_records(image, candidates, check):
@@ -838,6 +839,11 @@ def regions(image, *, context=None, check=lambda: None, progress=lambda _: None)
                                   or (base in (adjacent, (adjacent+31)//32*32)
                                       and _mixed_adpcm_evidence(image, info, base)))
             if _fits(image,info,base,budget,check):fits.append(base)
+        if len(fits) > 1:
+            # Zeros pass every selector: a run of fill past the controls is no rival to a table that sounds.
+            sounding = [base for base in fits if any(
+                any(image[base+s['relative_offset']:base+s['relative_offset']+s['size']]) for s in info['samples'])]
+            fits = sounding or fits
         if len(fits)!=1:
             if sample_only:
                 continue

@@ -13,10 +13,12 @@ from bisect import bisect_left
 
 from .. import rnc
 from ..formats import MAX_BYTES, AssetError, integer
-from . import audio, lzari
+from . import audio, lzari, sized_lzss
 
 MAGIC=b'N64 PtrTablesV2\0'
 WAVES=b'N64 WaveTables \0'
+# A game's own second table keeps the header's shape under its studio's three-letter name in place of "N64".
+_WAVE_TAGS=re.compile(rb'[A-Za-z0-9]{3} WaveTables [ \0]')
 # The first encoded bits of the fixed PtrTablesV2 header, before any
 # bank-specific fields. Full decompression and graph validation follow.
 _LZARI_PREFIX = bytes.fromhex('c0437af8c1cfa2dfb61d888b')
@@ -218,6 +220,8 @@ def _orphan_tables(image, tables, results, check):
     checksums hold: a late cartridge stores its pointer banks and other files packed straight after its samples.
     """
     claimed = sorted((row['offset'], row['offset']+row['size']) for row in results)
+    tables = sorted({*tables, *(m.start() for m in itertools.islice(_WAVE_TAGS.finditer(image), MAX_BANKS)
+                                if not m.start() % 16)})
     headers = sorted([*tables, *(m.start() for m in re.finditer(re.escape(MAGIC), image))])
     for start in tables:
         check()
@@ -237,7 +241,15 @@ def _orphan_tables(image, tables, results, check):
 
 
 def _packed_after(image, start, check):
-    """Where the first intact RNC stream after `start` begins, or None."""
+    """Where the first intact packed file (RNC, or a sized LZSS stream) after `start` begins, or None."""
+    for hit in itertools.islice(re.compile(b'LZSS').finditer(image, start, start+8*1024*1024), 64):
+        check()
+        at = hit.start()
+        if at % 16 or at+8 > len(image):
+            continue
+        expanded = int.from_bytes(image[at+4:at+8], 'little')
+        if sized_lzss.MIN_EXPANDED <= expanded <= sized_lzss.MAX_EXPANDED and sized_lzss.consumed(image, at+8, expanded):
+            return at
     for hit in itertools.islice(RNC_HEADER.finditer(image, start, start+8*1024*1024), 64):
         check()
         try:

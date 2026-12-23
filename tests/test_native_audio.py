@@ -713,3 +713,19 @@ def test_a_table_at_the_next_32_byte_boundary_past_an_unnamed_control_tail():
     data = bytes(128)+bytes(control)+b'\xff'*(aligned-end)+table
     found = next(row for row in audio.regions(data) if row['audio_kind'] != 'x')
     assert found['table_offset'] == aligned
+
+
+def test_preceding_table_may_end_on_an_eight_byte_control_boundary():
+    samples = [dict(relative_offset=i*16, size=9, codec='N64 VADPCM') for i in range(16)]
+    samples[-1]['size'] = 4
+    assert audio._preceding_dense_table(bytearray(0x400), dict(offset=0x1f8, size=32, samples=samples)) == [0x100]
+
+
+def test_a_run_of_zeros_is_no_rival_to_a_table_that_sounds(monkeypatch):
+    image, _, base = fixture()
+    image = bytearray(image[:base] + bytes(len(image)-base+16))
+    image[:16] = bytes(16)
+    image[48:48+72] = fixture()[0][base:base+72]
+    monkeypatch.setattr(audio, '_preceding_dense_table', lambda *_: [48])
+    found = audio.regions(bytes(image))
+    assert found[0]['table_offset'] == 48 and found[0]['samples']
