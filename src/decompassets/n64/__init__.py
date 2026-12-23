@@ -4,6 +4,7 @@
 - counted_directories.py: little-endian offset and size directories.
 - sized_directories.py: paired and contiguous big-endian file directories, back-to-back level files.
 - named_directories.py: containers of files named in a string table.
+- tagged_archives.py: offset archives of tagged members and directories of 16-byte file records.
 - burp_archives.py: archives of raw-deflate and stored members.
 - psbi_files.py: files of chained compressed lumps.
 - extent_tables.py: resources the program lists by their start and end.
@@ -294,6 +295,7 @@ def regions(image, *, context=None, **kwargs):
         stage_banks,
         stage_meshes,
         striped_images,
+        tagged_archives,
         tagged_deflate,
         terminated_rgba_tiles,
         texture_packs,
@@ -381,6 +383,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(counted_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(sized_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(named_directories.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(tagged_archives.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(burp_archives.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(psbi_files.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(extent_tables.regions(image,check=kwargs.get('check',lambda:None)))
