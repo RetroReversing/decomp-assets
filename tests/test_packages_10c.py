@@ -1,6 +1,6 @@
 import struct
 
-from decompassets.n64 import lzss_record_archives, tiled_jpeg_maps, wad2
+from decompassets.n64 import lzss_record_archives, sized_mesh_chunks, tiled_jpeg_maps, wad2
 
 
 def package(order='<'):
@@ -70,3 +70,15 @@ def test_tiled_jpeg_map_refuses_a_wrong_pixel_size_or_offset():
     data = bytearray(tiled())
     struct.pack_into('>I', data, 0, 0x10000)
     assert tiled_jpeg_maps.regions(bytes(data)) == []
+
+
+def mesh_chunk(payload):
+    return struct.pack('>3I', 0, 8+len(payload), 2)+b'\xbe\xad\xc0\xde'+payload
+
+
+def test_mesh_chunks_end_at_the_next_header_or_the_list_end():
+    first = mesh_chunk(bytes(range(8))*2)
+    last = mesh_chunk(bytes(8)+b'\xdf'+bytes(7))
+    found = sized_mesh_chunks.regions(bytes(8)+first+last+bytes(16))
+    assert [(r['offset'], r['size']) for r in found] == [(8, len(first)), (8+len(first), len(last))]
+    assert sized_mesh_chunks.regions(mesh_chunk(bytes(16))+bytes(32)) == []
