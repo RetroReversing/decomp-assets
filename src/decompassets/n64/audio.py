@@ -830,7 +830,8 @@ def regions(image, *, context=None, check=lambda: None, progress=lambda _: None)
             # Controls can end in bytes their graph never names, with the table at the next 32-byte
             # boundary (a toy-car racer's two banks). Every selector of hundreds of frames must fit there.
             frames = sum(sample['encoded_size']//9 for sample in info['samples'] if sample['codec'] == 'N64 VADPCM')
-            unused_tail = [(end+31)//32*32] if frames >= MIN_TAIL_FRAMES else []
+            # A fighting game's control is followed by sixteen more bytes its graph never names, not all zero.
+            unused_tail = [(end+31)//32*32, adjacent+16] if frames >= MIN_TAIL_FRAMES else []
             bases=list(dict.fromkeys([*preferred,*short,adjacent,*padding,*unused_tail,*anchored,*preceding,
                                       *([offset] if offset in file_relative else [])]))
         fits=[]
