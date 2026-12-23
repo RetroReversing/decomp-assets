@@ -82,3 +82,12 @@ def test_bank_in_an_undecoded_codec_still_claims_its_sample_data():
     data[data.find(b'\x83\x01\x07') + 2] = 9
     data[12:16] = (0x1000).to_bytes(4, 'big')  # sample data past the end of the image
     assert bnkb_audio.regions(data) == []
+
+
+def test_version_two_bank_without_a_rate_claims_its_samples():
+    data = fixture()
+    at = data.index(b'\x84\x02\x3e\x80')
+    data[at:at+4] = b'\x13\x02\0\x14'  # another tag where the rate would be
+    bank, = bnkb_audio.regions(data)
+    assert bank['samples'][0]['rate'] == 22050 and bank['samples'][0]['rate_inferred']
+    assert bank['size'] == 137

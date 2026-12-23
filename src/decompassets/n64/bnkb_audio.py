@@ -73,7 +73,7 @@ def regions(image, *, check=lambda: None, **kwargs):
                 entries[pos, size] = dict(offset=pos, size=size, encoded_size=size, samples=samples,
                                           rate=frequency, codec='EA-XA', rate_inferred=rate < 0)
                 continue
-            if rate < 0 or book+10 > len(record) or rate+4 > len(record):
+            if book+10 > len(record):
                 continue
             predictors = int.from_bytes(record[book+6:book+10], 'big')
             size = ((samples+15)//16)*9
@@ -86,7 +86,7 @@ def regions(image, *, check=lambda: None, **kwargs):
                 continue
             entries[pos, size] = dict(offset=pos, size=size, encoded_size=size, samples=samples,
                                       rate=frequency, codec='N64 VADPCM', predictors=predictors,
-                                      book_offset=p+book+10)
+                                      book_offset=p+book+10, rate_inferred=rate < 0)
         if not entries:
             if undecoded:
                 result.append(undecoded)
@@ -96,6 +96,11 @@ def regions(image, *, check=lambda: None, **kwargs):
             sample['label'] = f'Sample {i}'
         # The sample data follows the headers: claim it with the bank, or it shows as unknown bytes.
         size = waves+wave_size if wave_size and start+waves+wave_size <= len(image) else waves
+        if not wave_size:
+            # A version 2 header states no data length. Samples that fill the space after it prove the extent.
+            end = max(s['offset']+s['size'] for s in samples)
+            if sum(s['size'] for s in samples) >= (end-start-waves)*0.95:
+                size = end-start
         result.append(dict(offset=start, size=size, kind='audio', media='audio', layout=LAYOUT,
                            audio_kind='sample bank', label=f'BNKb sample bank ({len(samples)} samples)',
                            confidence='validated', samples=samples,
