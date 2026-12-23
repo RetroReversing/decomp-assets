@@ -729,3 +729,12 @@ def test_a_run_of_zeros_is_no_rival_to_a_table_that_sounds(monkeypatch):
     monkeypatch.setattr(audio, '_preceding_dense_table', lambda *_: [48])
     found = audio.regions(bytes(image))
     assert found[0]['table_offset'] == 48 and found[0]['samples']
+
+
+def test_many_checked_frames_find_a_table_one_block_past_unnamed_control_bytes(monkeypatch):
+    monkeypatch.setattr(audio, 'MIN_TAIL_FRAMES', 2)
+    image, _, base = fixture()
+    image = bytearray(image[:base] + b'\x07'*16 + image[base:])
+    image[:16] = bytes(16)
+    found = audio.regions(bytes(image))
+    assert found[0]['table_offset'] == base+16 and found[0]['table_confidence'] == 'tentative'
