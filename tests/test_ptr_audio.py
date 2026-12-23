@@ -525,3 +525,15 @@ def test_a_versioned_effect_bank_ends_at_its_last_streams_terminator():
     broken = bytearray(image)
     broken[64+offsets[2]-1] = 0
     assert ptr_audio.regions(bytes(broken)) == []
+
+
+def test_waves_no_bank_refers_to_stay_part_of_a_table_that_ends_at_a_header():
+    # The control graph comes after its own table here, with more waves between them than the bank lists.
+    image = fixture()
+    control, table = image[64:320], image[320:]
+    data = bytes(64)+table+bytes(-len(table) % 16)+b'\x11'*256+control
+    rows = ptr_audio.regions(data)
+    spare = [r for r in rows if r['label'] == 'libmus waves no bank refers to']
+    bank_start = data.index(ptr_audio.MAGIC)
+    assert spare and spare[-1]['offset']+spare[-1]['size'] == bank_start
+    assert all(r['confidence'] == 'tentative' for r in spare)

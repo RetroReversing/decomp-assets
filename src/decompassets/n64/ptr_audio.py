@@ -233,12 +233,25 @@ def _orphan_tables(image, tables, results, check):
         while end > start+len(WAVES) and not image[end-1]:
             end -= 1
         end = (end+7) & ~7
-        if end-start > 8*1024*1024 or any(lo < end and hi > start for lo, hi in claimed):
+        if end-start > 8*1024*1024:
             continue
-        yield dict(offset=start, size=end-start, kind='audio', label='libmus wave table', confidence='tentative',
-                   media='audio', audio_kind='libmus wave table', samples=[], bank_offset=start,
-                   reason='A marked WaveTables block running to the next libmus header. No pointer bank in the image '
-                          'was paired with it, so its samples cannot be separated or played.')
+        inside = [(lo, hi) for lo, hi in claimed if lo < end and hi > start]
+        common = dict(kind='audio', confidence='tentative', media='audio', audio_kind='libmus wave table',
+                      samples=[], bank_offset=start)
+        if not inside:
+            yield dict(offset=start, size=end-start, label='libmus wave table', **common,
+                       reason='A marked WaveTables block running to the next libmus header. No pointer bank in the '
+                              'image was paired with it, so its samples cannot be separated or played.')
+        elif all(start <= lo and hi <= end for lo, hi in inside):
+            # A table can hold far more than its bank refers to: 1.3 MB of one N64 platformer's waves are in no
+            # sample of its only bank.
+            at = start
+            for lo, hi in [*inside, (end, end)]:
+                if lo-at >= 64:
+                    yield dict(offset=at, size=lo-at, label='libmus waves no bank refers to', **common,
+                               reason='Inside a marked WaveTables block, which runs to the next libmus header, but '
+                                      'in none of the samples a pointer bank lists.')
+                at = max(at, hi)
 
 
 def _packed_after(image, start, check):
