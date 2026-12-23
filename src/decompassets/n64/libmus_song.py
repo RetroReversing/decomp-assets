@@ -648,7 +648,7 @@ def _wave_tail_effects(image, bank):
 
 
 def regions(image, banks, *, check=lambda: None):
-    resolved = [bank for bank in banks if bank['offset'] == bank['bank_offset'] and bank['samples']]
+    resolved = [bank for bank in banks if bank['offset'] == bank.get('bank_offset') and bank.get('samples')]
     assets = _binary_regions(image,resolved,check)
     assets.extend(_archived_songs(image, resolved, check))
     for bank in resolved:
