@@ -6,6 +6,7 @@
 - sized_directories.py: paired and contiguous big-endian file directories, back-to-back level files.
 - named_directories.py: containers of files named in a string table.
 - lzss_record_archives.py: packages of LZSS members with their records.
+- sized_mesh_chunks.py: display lists behind a size and marker header.
 - tiled_jpeg_maps.py: grids of JPEG tiles with their offset tables.
 - wad2.py: Quake-style WAD2 packages of named lumps.
 - tagged_archives.py: offset archives of tagged members and directories of 16-byte file records, with their
@@ -300,6 +301,7 @@ def regions(image, *, context=None, **kwargs):
         sized_directories,
         sized_lz_catalog,
         sized_lzss,
+        sized_mesh_chunks,
         sn64,
         sn64_compressed,
         sprite_constructor,
@@ -398,6 +400,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(counted_offset_trees.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(sized_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(lzss_record_archives.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(sized_mesh_chunks.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(wad2.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(tiled_jpeg_maps.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(named_directories.regions(image,check=kwargs.get('check',lambda:None)))
