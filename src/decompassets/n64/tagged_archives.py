@@ -14,15 +14,22 @@ length, with at most one pad byte after the end marker. Among what expands:
 
 - A picture: halfwords width, height, format (0 RGBA5551, 2 IA8, 3 CI8) and zero, then the pixels.
 - A 512-byte palette for a CI8 picture: the member after it, or else the one 256 slots on.
+- Songs, sound effects and the samples they play (`tagged_songs`). A sample has no header of its own: an archive is the
+  sample archive when every instrument of every song finds, in the slot it names, exactly the bytes its length needs.
 - A record file that is a texture: halfwords-and-bytes (width as a word, height, flags, mip levels less one), then the
   offsets of a display list (16) and of the RGBA5551 mip chain. The chain is in the order the texture memory loads it
   without swapping (dxt 0), so odd rows have the two words of every 64 bits exchanged.
 """
 from __future__ import annotations
 
+import base64
+import collections
 import struct
+import sys
+from array import array
 
 from .. import formats, lzo1x
+from . import borg_dcm_render, tagged_songs
 
 LAYOUT = 'tagged-archive'
 _TAGS = (b'H2OS', b'H2ON')
@@ -30,6 +37,9 @@ _MEMBERS = 4
 _RECORDS = 8
 _PALETTE = 512
 _PALETTE_STRIDE = 256
+_SAMPLES = 4
+# The rate of a sample no note names.
+_RATE = 22050
 _PICTURE_FORMATS = {0: ('rgba5551-be', 2), 2: ('ia8', 1), 3: ('ci8', 1)}
 
 
@@ -124,7 +134,8 @@ def _preview(at, size, kind, label, reason, source, width, height, **extra):
                                                      height=height, frame=0), **extra)
 
 
-def _member_rows(image, at, slots, check):
+def _members(image, at, slots, check):
+    """(member sources, expanded bodies) of an archive, one of each for every slot."""
     sources, bodies = [], []
     for offset, size, tag, expanded in slots:
         check()
@@ -132,6 +143,58 @@ def _member_rows(image, at, slots, check):
         source = (at+offset+8, size-8, expanded, packed) if size else None
         sources.append(source)
         bodies.append(_body(image, source) if source else None)
+    return sources, bodies
+
+
+def _songs(found, check):
+    """The songs among every archive's members, and the sample archive they agree on.
+
+    Returns ({(archive, slot): (song, milliseconds, notes)}, sample archive or None, {slot: (bits, loop, rate)}).
+    """
+    songs, rates = {}, collections.defaultdict(collections.Counter)
+    for at, _, _, bodies in found:
+        for number, body in enumerate(bodies):
+            if body is None or not (song := tagged_songs.song(body)):
+                continue
+            check()
+            try:
+                events, milliseconds = tagged_songs.events(song)
+            except ValueError:
+                continue
+            playing = {}
+            for event in events:
+                if event.pitch is not None:
+                    playing[event.channel] = event.pitch
+                if event.start and playing.get(event.channel):
+                    rates[song.instruments[event.instrument].sample][playing[event.channel]] += 1
+            songs[at, number] = song, milliseconds, sum(event.start for event in events)
+    wanted = {}
+    for song, _, _ in songs.values():
+        for instrument in song.instruments:
+            wanted.setdefault(instrument.sample, set()).add(instrument)
+    if len(wanted) < _SAMPLES or any(len({item.size for item in items}) != 1 for items in wanted.values()):
+        return songs, None, {}
+    for at, slots, _, _ in found:
+        if all(number < len(slots) and slots[number][1] and slots[number][3] == next(iter(items)).size
+               for number, items in wanted.items()):
+            samples = {}
+            for number, items in wanted.items():
+                first = min(items, key=lambda item: (item.flags, item.loop_start, item.loop_end))
+                loop = (first.loop_start, first.loop_end) if first.flags & tagged_songs.LOOPED else None
+                rate = rates[number].most_common(1)[0][0] if rates[number] else _RATE
+                samples[number] = (16 if first.flags & tagged_songs.SIXTEEN_BIT else 8, loop,
+                                   min(max(rate, 1000), 192000))
+            return songs, at, samples
+    return songs, None, {}
+
+
+def _audio(start, size, kind, label, reason, sample, **extra):
+    return _row(start, size, kind, label, 'validated', reason, media='audio',
+                audio_kind='indexed sample directory', samples=[dict(offset=start, size=size, **sample)],
+                preview_settings=dict(source='rom', format='auto', offset=start), **extra)
+
+
+def _member_rows(image, at, slots, sources, bodies, songs, sample_sources, samples):
     pictures = [picture(body) if body is not None else None for body in bodies]
 
     def palette(number):
@@ -153,7 +216,25 @@ def _member_rows(image, at, slots, check):
         how = ('The archive table gives its extent and it begins with the tag.'
                + (' It expands with LZO1X to exactly its stated length.' if packed and bodies[number] is not None
                   else ' It does not expand to its stated length.' if packed else ''))
-        if (found := pictures[number]) and (found[2] != 'ci8' or colours[number] is not None):
+        if number in samples:
+            bits, loop, rate = samples[number]
+            frames = expanded*8//bits
+            looped = f' It loops from sample {loop[0]:,} to {loop[1]:,}.' if loop else ''
+            yield _audio(start, size, 'audio', f'{name} ({note}{bits}-bit sample)',
+                         how+' Every song that plays it gives exactly its length.'+looped,
+                         dict(rate=rate, samples=frames, codec=f'H2O PCM{bits}', preview_available=True),
+                         member=sources[number], view='sample', bits=bits, rate=rate, expanded_size=expanded)
+        elif (at, number) in songs and sample_sources:
+            song, milliseconds, notes = songs[at, number]
+            title = 'song' if song.packed else 'sound effect'
+            used = sorted({instrument.sample for instrument in song.instruments})
+            yield _audio(start, size, 'music sequence', f'{name} ({note}{title})',
+                         how+' Its instruments match the sample archive and its commands fill whole ticks.',
+                         dict(codec='H2O sequence', preview_available=bool(notes)), member=sources[number],
+                         view='song', channels=song.channels, instruments=len(song.instruments), voice_starts=notes,
+                         milliseconds=milliseconds, expanded_size=expanded,
+                         song_samples=[[slot, *sample_sources[slot]] for slot in used])
+        elif (found := pictures[number]) and (found[2] != 'ci8' or colours[number] is not None):
             width, height, code = found
             palette_source = sources[colours[number]] if colours[number] is not None else None
             yield _preview(start, size, 'image', f'{name} ({note}{width}×{height} {code.split("-")[0].upper()} image)',
@@ -170,7 +251,7 @@ def _member_rows(image, at, slots, check):
 
 
 def _archive_regions(image, check):
-    end = 0
+    end, found = 0, []
     for at in range(0, len(image)-16, 16):
         if not at % 0x100000:
             check()
@@ -179,11 +260,17 @@ def _archive_regions(image, check):
             continue
         if not (slots := archive(image, at)):
             continue
+        found.append((at, slots, *_members(image, at, slots, check)))
+        end = at+slots[-1][0]+slots[-1][1]
+    songs, sample_archive, samples = _songs(found, check)
+    for at, slots, sources, bodies in found:
+        check()
         count = len(slots)+1
         yield _row(at, 2+4*count, 'data', f'Archive offset table ({len(slots):,} slots)', 'validated',
                    'Its offsets rise from the end of the table and every member begins with a container tag.')
-        yield from _member_rows(image, at, slots, check)
-        end = at+slots[-1][0]+slots[-1][1]
+        sample_sources = next((theirs for where, _, theirs, _ in found if where == sample_archive), None)
+        yield from _member_rows(image, at, slots, sources, bodies, songs, sample_sources,
+                                samples if at == sample_archive else {})
 
 
 def records(image, at):
@@ -245,10 +332,79 @@ def regions(image, *, check=lambda: None):
     return [*_archive_regions(image, check), *_record_regions(image, check)]
 
 
-def preview(image, asset, selection):
-    """A picture, palette or texture `regions` found, read again from the image."""
+def _pcm16(body, bits):
+    """A sample as the game holds it: signed 16-bit, in this computer's byte order."""
+    if bits == 8:
+        return array('h', ((value-256 if value >= 128 else value)*256 for value in body))
+    pcm = array('h')
+    pcm.frombytes(body[:len(body) & ~1])
+    if sys.byteorder == 'big':
+        pcm.byteswap()
+    return pcm
+
+
+def _wav(asset, payload, details):
+    return dict(media='audio', mime='audio/wav', details=details,
+                data_url='data:audio/wav;base64,'+base64.b64encode(payload).decode(),
+                settings=asset['preview_settings'])
+
+
+def _sample(image, asset):
     body = _body(image, asset['member'])
+    if body is None:
+        raise formats.AssetError('The sound sample changed. Scan ROM Explorer again.')
+    width, rate = asset['bits']//8, asset['rate']
+    frames = len(body)//width
+    count = min(frames, formats.MAX_SECONDS*rate, (formats.MAX_BYTES-44)//width)
+    data = body[:count*width]
+    if width == 1:
+        data = bytes(value ^ 128 for value in data)
+    payload, details = formats.pcm(data, dict(format='pcm-u8' if width == 1 else 'pcm-s16le', rate=rate,
+                                              length=len(data)))
+    details.update(format=f'H2O PCM{asset["bits"]}', truncated=count < frames, original_samples=frames,
+                   note='Mono sample, played once at the rate the songs most often give it.')
+    return _wav(asset, payload, details)
+
+
+def _song(image, asset):
+    body = _body(image, asset['member'])
+    song = tagged_songs.song(body) if body is not None else None
+    if song is None:
+        raise formats.AssetError('The song changed. Scan ROM Explorer again.')
+    bodies = {slot: _body(image, source) for slot, *source in asset['song_samples']}
+    instruments, samples = [], {}
+    for item in song.instruments:
+        if bodies.get(item.sample) is None or len(bodies[item.sample]) != item.size:
+            raise formats.AssetError('A sound sample of the song changed. Scan ROM Explorer again.')
+        samples[item.sample] = _pcm16(bodies[item.sample], 16 if item.flags & tagged_songs.SIXTEEN_BIT else 8)
+        looped = item.flags & tagged_songs.LOOPED
+        instruments.append((item.sample, item.loop_start, item.loop_end, 255 if looped else 0))
+    try:
+        events, milliseconds = tagged_songs.events(song, until=formats.MAX_SECONDS*1000)
+    except ValueError as error:
+        raise formats.AssetError(str(error)) from None
+    pcm, stats = borg_dcm_render.render(instruments, events, samples)
+    payload, details = formats.pcm(pcm, dict(format='pcm-s16le', channels=2, rate=borg_dcm_render.RATE,
+                                             length=len(pcm)))
+    details.update(stats, format='H2O sequence', truncated=asset['milliseconds'] > formats.MAX_SECONDS*1000,
+                   note='One pass with the original samples, at most 30 seconds. The game\'s mixer can differ.')
+    return _wav(asset, payload, details)
+
+
+def preview(image, asset, selection):
+    """A picture, palette, texture, sample or song `regions` found, read again from the image."""
     view = asset.get('view')
+    if view == 'sample':
+        return _sample(image, asset)
+    if view == 'song':
+        if 'sample' in selection:
+            formats.integer(selection['sample'], 'Sequence', 0, 0)
+            return _song(image, asset)
+        return dict(media='metadata', title=asset['label'],
+                    fields={'Channels': asset['channels'], 'Instruments': asset['instruments'],
+                            'Notes': asset['voice_starts'], 'Length (ms)': asset['milliseconds']},
+                    settings=asset['preview_settings'])
+    body = _body(image, asset['member'])
     options = None
     if body is not None and view == 'picture' and (found := picture(body)):
         width, height, code = found
