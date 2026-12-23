@@ -2,6 +2,7 @@
 
 - textures.py: indexed texture banks (CI4/CI8, RGBA32, the six-level RGBA16 mipmap layout), raw or RNC-packed.
 - counted_directories.py: little-endian offset and size directories.
+- counted_offset_trees.py: nested big-endian tables of a count and count+1 offsets.
 - sized_directories.py: paired and contiguous big-endian file directories, back-to-back level files.
 - named_directories.py: containers of files named in a string table.
 - tagged_archives.py: offset archives of tagged members and directories of 16-byte file records, with their
@@ -123,6 +124,7 @@ def regions(image, *, context=None, **kwargs):
         compressed_directory_mpeg,
         constructed_resource_textures,
         counted_directories,
+        counted_offset_trees,
         dean_audio,
         deflate_catalog,
         deflate_catalog_models,
@@ -385,6 +387,7 @@ def regions(image, *, context=None, **kwargs):
     known.extend(bind.regions(image,**kwargs))
     known.extend(lzss_image_tables.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(counted_directories.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(counted_offset_trees.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(sized_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(named_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(tagged_archives.regions(image,check=kwargs.get('check',lambda:None)))
