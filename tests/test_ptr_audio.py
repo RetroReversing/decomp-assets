@@ -510,3 +510,18 @@ def test_a_studio_tagged_wave_table_ends_at_the_next_sized_lzss_stream():
     rows = ptr_audio.regions(bytes(64) + table + stream)
     assert [(row['offset'], row['size'], row['label']) for row in rows] == [(64, len(table), 'libmus wave table')]
     assert ptr_audio.regions(bytes(64) + table + b'LZSS' + bytes(32)) == []
+
+
+def test_a_versioned_effect_bank_ends_at_its_last_streams_terminator():
+    streams = [b'\x95\xff\x10\x20\x96', b'\x10\x20\x80', b'\x11\x20\x80', b'\x12\x20\x80']
+    count, table_end = len(streams), 0x38+8*len(streams)
+    offsets = [table_end+sum(map(len, streams[:i])) for i in range(count)]
+    bank = bytearray(0x38)
+    bank[:20] = struct.pack('>5I', 0x215, count, 3, 0x38, 0x38+4*count)
+    bank += struct.pack(f'>{count}I', *offsets) + bytes(4*count) + b''.join(streams)
+    image = bytes(64) + bytes(bank) + bytes(64)
+    row, = ptr_audio.regions(image)
+    assert (row['offset'], row['size'], row['confidence']) == (64, len(bank), 'validated')
+    broken = bytearray(image)
+    broken[64+offsets[2]-1] = 0
+    assert ptr_audio.regions(bytes(broken)) == []

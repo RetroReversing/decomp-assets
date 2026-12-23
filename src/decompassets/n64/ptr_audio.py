@@ -30,6 +30,7 @@ MAX_SAMPLES=2048
 MAX_CONTROL=1024*1024
 MAX_FRAME_CHECKS=4*1024*1024
 DEFAULT_RATE=22050
+_EFFECTS_VERSION=b'\0\0\x02\x15'
 
 
 def bank(image,offset, *, check=lambda:None):
@@ -260,6 +261,43 @@ def _packed_after(image, start, check):
     return None
 
 
+def _effect_banks(image, results, check):
+    """Versioned sound-effect banks: a header, two tables of offsets, then the effects' streams back to back.
+
+    The header is version 0x215, the effect count, a wave count and the offsets of the two tables, 0x38 and
+    0x38 + 4 * count. Offsets count from the version word. Each stream ends with a stop (0x80) or a loop end
+    (0x96), so the byte before every later stream is one of them; that is what proves a bank. Track commands are
+    not executed: the last stream is claimed only up to its first terminator, so at worst a few bytes short.
+    """
+    claimed = sorted((row['offset'], row['offset']+row['size']) for row in results)
+    ends = (b'\x80', b'\x96')
+    reached = 0
+    for hit in re.finditer(re.escape(_EFFECTS_VERSION), image):
+        at = hit.start()
+        if at < reached or at % 4 or at+0x38 > len(image):
+            continue
+        check()
+        count, _, first, second = struct.unpack_from('>4I', image, at+4)
+        if not 1 <= count <= 2048 or first != 0x38 or second != 0x38+4*count or at+0x38+8*count > len(image):
+            continue
+        starts = sorted({value for value in struct.unpack_from(f'>{count}I', image, at+first) if value})
+        if (not starts or starts[0] < second+4*count or starts[-1] >= MAX_CONTROL or at+starts[-1] >= len(image)
+                or any(image[at+value-1:at+value] not in ends for value in starts[1:])):
+            continue
+        stops = [found for found in (image.find(end, at+starts[-1], at+starts[-1]+0x10000) for end in ends)
+                 if found >= 0]
+        if not stops:
+            continue
+        end = min(stops)+1
+        if any(lo < end and at < hi for lo, hi in claimed):
+            continue
+        reached = end
+        yield dict(offset=at, size=end-at, kind='data', label='libmus sound effect bank',
+                   confidence='validated' if len(starts) >= 4 else 'tentative', effect_count=count,
+                   reason='A version 0x215 effect directory whose streams follow one another, each after the '
+                          'previous one\'s stop or loop end. The effects are not rendered.')
+
+
 def regions(image, *, check=lambda:None, progress=lambda _:None):
     """Keep ambiguous wave-table placement unresolved instead of choosing the nearest."""
     tables=[m.start() for m in itertools.islice(re.finditer(re.escape(WAVES),image),MAX_BANKS)]
@@ -325,6 +363,7 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
                 seen.add(key)
                 results.append(dict(offset=sample['offset'],size=sample['size'],kind='audio',label='libmus sample '+str(sample['instrument']+1),confidence='tentative',samples=[sample],preview_settings=dict(format='auto',source='rom',offset=sample['offset']),**common))
     results.extend(_orphan_tables(image, tables, results, check))
+    results.extend(_effect_banks(image, results, check))
     return results
 
 
