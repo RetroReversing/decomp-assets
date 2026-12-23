@@ -4,6 +4,9 @@
 - counted_directories.py: little-endian offset and size directories.
 - sized_directories.py: paired and contiguous big-endian file directories, back-to-back level files.
 - named_directories.py: containers of files named in a string table.
+- lzss_record_archives.py: packages of LZSS members with their records.
+- tiled_jpeg_maps.py: grids of JPEG tiles with their offset tables.
+- wad2.py: Quake-style WAD2 packages of named lumps.
 - tagged_archives.py: offset archives of tagged members and directories of 16-byte file records, with their
   LZO1X members, pictures, palettes and textures, songs and sound samples.
 - tagged_songs.py: the songs, sound effects and command streams of those archives.
@@ -195,6 +198,7 @@ def regions(image, *, context=None, **kwargs):
         lzss_archive_images,
         lzss_archive_models,
         lzss_image_tables,
+        lzss_record_archives,
         mainfs,
         mainfs_animation,
         mainfs_models,
@@ -302,6 +306,7 @@ def regions(image, *, context=None, **kwargs):
         terminated_rgba_tiles,
         texture_packs,
         textures,
+        tiled_jpeg_maps,
         uso_audio,
         uso_models,
         uso_textures,
@@ -311,6 +316,7 @@ def regions(image, *, context=None, **kwargs):
         uv_textures,
         vertex_arrays,
         vol_textures,
+        wad2,
         wad_audio,
         wad_models,
         wad_resources,
@@ -384,6 +390,9 @@ def regions(image, *, context=None, **kwargs):
     known.extend(lzss_image_tables.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(counted_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(sized_directories.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(lzss_record_archives.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(wad2.regions(image,check=kwargs.get('check',lambda:None)))
+    known.extend(tiled_jpeg_maps.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(named_directories.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(tagged_archives.regions(image,check=kwargs.get('check',lambda:None)))
     known.extend(burp_archives.regions(image,check=kwargs.get('check',lambda:None)))
