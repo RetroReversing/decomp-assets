@@ -78,6 +78,7 @@ def test_an_archive_lists_its_files_and_the_pictures_among_them():
         assert [r['kind'] for r in found if r['layout'] in (dpak.PALETTE, dpak.TILES, dpak.MAP)] == [
             'palette', 'image', 'data']
         tiles = next(r for r in found if r['layout'] == dpak.TILES)
+        assert (tiles['preview_settings']['width'], tiles['preview_settings']['height']) == (32, 16)
         preview = gba.preview(image, tiles, {})
         assert (preview['details']['width'], preview['details']['height']) == (32, 16)
         assert gba.preview(image, next(r for r in found if r['layout'] == dpak.PALETTE), {})['mime'] == 'image/png'
@@ -117,7 +118,8 @@ def test_maps_sample_banks_and_the_songs_between_them():
     songs = next(r for r in found if r['layout'] == gax.SONGS)
     assert songs['confidence'] == 'tentative' and '"title"' in songs['reason']
     sample = next(r for r in found if r['layout'] == gax.SAMPLE)
-    assert gba.preview(image, sample, {})['media'] == 'audio'
+    assert sample['media'] == 'audio' and sample['samples'][0]['samples'] == sample['size']
+    assert gba.preview(image, sample, {'rate': '8000'})['details']['rate'] == 8000
 
 
 def test_no_sound_is_claimed_without_the_engine():

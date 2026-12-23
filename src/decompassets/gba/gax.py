@@ -57,6 +57,9 @@ def regions(image, *, check=lambda: None):
             result.append(dict(offset=offset, size=size, kind='audio', layout=SAMPLE, confidence='validated',
                                label=f'GAX bank {number}, sample {index} (8-bit PCM)',
                                preview_settings=dict(format='auto', source='rom', offset=offset),
+                               media='audio', rate_basis='assumed',
+                               samples=[dict(offset=offset, size=size, codec='PCM signed 8-bit', rate=RATE,
+                                             samples=size)],
                                reason=f'The sample table at {table:#x} gives its start and length.'))
         result.append(dict(offset=table, size=len(entries)*8, kind='data', layout=TABLE, confidence='validated',
                            label=f'GAX bank {number} sample table ({len(entries)} samples)',
