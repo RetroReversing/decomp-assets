@@ -4,7 +4,8 @@
 - counted_directories.py: little-endian offset and size directories.
 - sized_directories.py: paired and contiguous big-endian file directories, back-to-back level files.
 - named_directories.py: containers of files named in a string table.
-- tagged_archives.py: offset archives of tagged members and directories of 16-byte file records.
+- tagged_archives.py: offset archives of tagged members and directories of 16-byte file records, with their
+  LZO1X members, pictures, palettes and textures.
 - burp_archives.py: archives of raw-deflate and stored members.
 - psbi_files.py: files of chained compressed lumps.
 - extent_tables.py: resources the program lists by their start and end.
@@ -822,6 +823,7 @@ def preview(data, asset, selection):
         stage_meshes,
         striped_images,
         table_lz_graphics,
+        tagged_archives,
         tagged_deflate,
         terminated_rgba_tiles,
         texture_packs,
@@ -870,6 +872,7 @@ def preview(data, asset, selection):
     if asset.get('layout') == big_tagged_textures.LAYOUT:return big_tagged_textures.preview(data,asset,selection)
     if asset.get('layout') == big_tagged_models.LAYOUT:return big_tagged_models.preview(data,asset,selection)
     if asset.get('layout') == big_models.LAYOUT:return big_models.preview(data,asset,selection)
+    if asset.get('layout') == tagged_archives.LAYOUT:return tagged_archives.preview(data,asset,selection)
     if asset.get('layout') == graphbin.LAYOUT:return graphbin.preview(data,asset,selection)
     if asset.get('layout') in (tagged_deflate.IMAGE,tagged_deflate.MODEL,tagged_deflate.MEMBER,tagged_deflate.DIRECTORY):return tagged_deflate.preview(data,asset,selection)
     if asset.get('layout') in (rnc_tiled_images.LAYOUT,rnc_tiled_images.BANK,rnc_display_models.LAYOUT):return rnc_tiled_images.preview(data,asset,selection)
