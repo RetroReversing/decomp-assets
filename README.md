@@ -51,6 +51,8 @@ Errors a user can act on are `decompassets.formats.AssetError`, with a sentence 
 - `formats.py`: readers every console shares, and the browser previews.
 - `archives.py`: zip members inside a game image, bounded.
 - `rnc.py`: Rob Northen ProPack, methods 1 and 2: unpacking, checksums, repacking.
+- `gba/`: Game Boy Advance recognisers: `LZW.` streams, `DPAK` archives and their pictures, and the GAX sound
+  engine's sample banks and song data.
 - `n64/`: Nintendo 64 recognisers; its `__init__.py` lists them. Its B1 audio reader can follow relocated
   control pointers in wrapped banks and validate the adjacent ADPCM sample table.
 
