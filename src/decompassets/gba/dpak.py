@@ -6,14 +6,15 @@ the last stopped, which rejects a magic found by chance.
 
 A picture is a file of four halfwords (tile count, bytes per tile, rows, words per row), the map's offset, the tiles'
 offset and 0x53, then an `LZW.` palette of 256 BGR555 colours, the `LZW.` 4bpp tiles and the map: GBA screen entries
-(tile, two flips, 16-colour row), packed or not.
+(tile, two flips, 16-colour row), packed or not. The other files are told apart by their own structure: a sprite pack
+(sprites.py), a level pack (levels.py), a stage's height map or a recorded demo (stage_tables.py).
 """
 import base64
 import re
 import struct
 
 from .. import formats
-from . import lzw
+from . import levels, lzw, sprites, stage_tables
 
 LAYOUT = 'gba-dpak'
 TILES, PALETTE, MAP = 'gba-picture-tiles', 'gba-picture-palette', 'gba-picture-map'
@@ -100,20 +101,31 @@ def regions(image, streams, *, check=lambda: None):
             continue
         archive = f'dpak {start:#x}'
         parts, members = [], []
+        # A level pack names the sprites that another file of the archive holds.
+        listed = next((found[0] for _, offset, size in files
+                       if (found := levels.names(image[start+offset:start+offset+size]))), ())
         for index, (_, offset, size) in enumerate(files):
-            name = f'{archive}/{index}'
-            found = picture(image, start+offset, size, streams)
-            if found:
-                parts += _picture_regions(start+offset, found, name)
-            members.append(dict(offset=start+offset, size=size, kind='archive file', layout=LAYOUT,
-                                label=f"{archive}, file {index}{' (picture)' if found else ''}",
+            check()
+            name, at = f'{archive}/{index}', start+offset
+            if found := picture(image, at, size, streams):
+                what, inside = 'picture', _picture_regions(at, found, name)
+            elif inside := sprites.regions(image, at, size, name, names=listed, check=check):
+                what = 'sprite pack'
+            elif inside := levels.regions(image, at, size, name, check=check):
+                what = 'level pack'
+            else:
+                inside = stage_tables.regions(image, at, size, name)
+                what = {'collision': 'height map', 'demo': 'demo'}[inside[0]['kind']] if inside else ''
+            parts += inside
+            members.append(dict(offset=at, size=size, kind='archive file', layout=LAYOUT,
+                                label=f"{archive}, file {index}{f' ({what})' if what else ''}",
                                 archive_path=name, confidence='validated',
                                 reason=f'The DPAK archive at {start:#x} lists this file, its start and its size.'))
         end = files[-1][1]+files[-1][2]
         header = dict(offset=start, size=16+len(files)*16, kind='container', layout=LAYOUT,
                       label=f'DPAK archive ({len(files):,} files)', confidence='validated', archive_path=archive,
                       archive_size=end, reason='The files follow the directory and each other with no gap or overlap.')
-        # A picture's parts come before the file that holds them: where both start, the part names the bytes.
+        # A file's parts come before the file that holds them: where both start, the part names the bytes.
         result += [header]+parts+members
     return result
 
