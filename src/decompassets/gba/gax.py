@@ -4,6 +4,10 @@ A sample bank is signed 8-bit PCM laid end to end, followed by a table of (addre
 each sample: the table is accepted only when its samples are contiguous and the last one ends where the table starts.
 Each song carries its title and composer as `"title" © name`; the block between two banks that holds those
 credits is the song data.
+
+An instrument is its waves, its envelope and a last 16 bytes: the pointers to the start of the instrument and to its
+envelope, a word, and a third pointer. Instruments lie end to end, and a table with a pointer into each, in order,
+follows the last.
 """
 import re
 import struct
@@ -11,9 +15,11 @@ import struct
 from .. import formats
 
 BANNER = b'GAX Sound Engine v'
-SAMPLE, TABLE, SONGS = 'gax-sample', 'gax-sample-table', 'gax-songs'
+SAMPLE, TABLE, SONGS, INSTRUMENTS = 'gax-sample', 'gax-sample-table', 'gax-songs', 'gax-instruments'
 ROM_BASE = 0x08000000
 MIN_SAMPLES = 8
+MIN_INSTRUMENTS = 4
+MAX_INSTRUMENT = 2048
 MAX_PADDING = 3
 MAX_TAIL = 16
 MAX_BLOCK = 1024 * 1024
@@ -48,6 +54,36 @@ def banks(image, *, check=lambda: None):
     return found
 
 
+def instruments(image, *, check=lambda: None):
+    """[(start, end of the pointer table, count)] for every set of instruments."""
+    words = struct.unpack_from(f'<{len(image)//4}I', image)
+    found, first, reached, count = [], 0, None, 0
+
+    def close():
+        if count >= MIN_INSTRUMENTS and reached//4+count <= len(words):
+            table = [w-ROM_BASE for w in words[reached//4:reached//4+count]]
+            if all(a <= at < b for at, (a, b) in zip(table, spans)):
+                found.append((first, reached+4*count, count))
+
+    spans = []
+    for index in range(len(words)-3):
+        if index % 65536 == 0:
+            check()
+        start, at = words[index]-ROM_BASE, index*4
+        if not 0 < at-start <= MAX_INSTRUMENT or start % 4:
+            continue
+        envelope, last = words[index+1]-ROM_BASE, words[index+3]-ROM_BASE
+        if not start < envelope < last < at:
+            continue
+        if start != reached:
+            close()
+            first, count, spans = start, 0, []
+        reached, count = at+16, count+1
+        spans.append((start, reached))
+    close()
+    return found
+
+
 def regions(image, *, check=lambda: None):
     if image.find(BANNER) < 0:
         return []
@@ -64,6 +100,11 @@ def regions(image, *, check=lambda: None):
         result.append(dict(offset=table, size=len(entries)*8, kind='data', layout=TABLE, confidence='validated',
                            label=f'GAX bank {number} sample table ({len(entries)} samples)',
                            reason='Addresses and lengths of samples that lie end to end before it.'))
+    for start, end, count in instruments(image, check=check):
+        result.append(dict(offset=start, size=end-start, kind='data', layout=INSTRUMENTS, confidence='validated',
+                           label=f'GAX instruments ({count})',
+                           reason=f'{count} instruments end to end, each with pointers to its own parts, then a table '
+                                  'with a pointer into each.'))
     for (table, entries), (_, following) in zip(found, found[1:]):
         start, end = table+len(entries)*8, following[0][0]
         if 0 < end-start <= MAX_BLOCK and (credits := CREDIT.findall(image, start, end)):
