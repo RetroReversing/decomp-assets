@@ -8,6 +8,7 @@ from . import lzw
 TILE_BYTES = 32
 CLEAR = bytes(4)
 PAGE = 100
+SHEET = 32  # tiles across a sheet
 
 
 def colours(data):
@@ -26,6 +27,50 @@ def tile(data, index, bank, flip_x=False, flip_y=False):
         pixels = [bank[c] for byte in raw[y*4:y*4+4] for c in (byte & 15, byte >> 4)]
         rows.append(b''.join(reversed(pixels) if flip_x else pixels))
     return rows[::-1] if flip_y else rows
+
+
+def wide_tile(data, index, colours):
+    """The eight rows of 256-colour tile `index`."""
+    raw = data[index*64:index*64+64]
+    if len(raw) != 64:
+        return [CLEAR*8]*8
+    return [b''.join([colours[c] for c in raw[y:y+8]]) for y in range(0, 64, 8)]
+
+
+def sheet(count):
+    """(columns, rows) of a sheet of `count` tiles."""
+    columns = min(count, SHEET)
+    return columns, min((count+columns-1)//columns, formats.MAX_PIXELS//(columns*64))
+
+
+def tiles(data, depth, colours, columns, rows):
+    """RGBA lines of the tiles in stored order."""
+    lines = []
+    for row in range(rows):
+        cells = [tile(data, n, colours) if depth == 4 else wide_tile(data, n, colours)
+                 for n in range(row*columns, (row+1)*columns)]
+        lines += [b''.join([cell[y] for cell in cells]) for y in range(8)]
+    return lines
+
+
+def greys(count):
+    """A ramp for pixels whose colours aren't known, the first clear."""
+    return [CLEAR]+[bytes((v, v, v, 255)) for v in (40+215*i//(count-1) for i in range(1, count))]
+
+
+def chosen(image, asset, selection, count, *, opaque=False):
+    """(colours, note) for the asset's `colours`, offsets of BGR555 palettes, and the one the control asks for."""
+    places = asset.get('colours') or []
+    if not places:
+        return greys(count), 'Nothing says which palette it uses, so the pixels are shown as greys.'
+    number = choice(selection, 'palette', len(places))
+    raw = image[places[number]:places[number]+count*2]
+    found = colours(raw+bytes(count*2-len(raw)))
+    # In 256 colours only the very first is transparent, and in a bitmap that fills the screen none is.
+    for n in range(0 if opaque else 16, count, 16):
+        found[n] = colours(b'\0\0'+raw[n*2:n*2+2])[-1] if n*2+2 <= len(raw) else CLEAR
+    return found, f'Colours from {places[number]:#x}' + (
+        f', palette {number+1} of {len(places)} the code loads for it.' if len(places) > 1 else '.')
 
 
 def stored(image, start, limit=lzw.MAX_SIZE):
@@ -49,7 +94,7 @@ def png(width, height, pixels, note):
 def choice(selection, key, count):
     """The control's value, or 0 when nothing was chosen."""
     value = selection.get(key)
-    return formats.integer(0 if value in (None, '') else value, key.capitalize(), 0, max(0, count-1))
+    return formats.integer(0 if value in (None, '', 'none') else value, key.capitalize(), 0, max(0, count-1))
 
 
 def table(asset, title, columns, rows, selection, fields=None, note=None):

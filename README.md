@@ -53,7 +53,9 @@ Errors a user can act on are `decompassets.formats.AssetError`, with a sentence 
 - `rnc.py`: Rob Northen ProPack, methods 1 and 2: unpacking, checksums, repacking.
 - `gba/`: Game Boy Advance recognisers: `LZW.` streams, `DPAK` archives with their pictures, sprite packs
   (every animation frame), level packs (layers, palettes, objects), height maps and recorded demos, and the GAX sound
-  engine's sample banks, instruments and song data.
+  engine's sample banks, instruments and song data. Also tables of sprite frames with their pieces and palette banks,
+  stages of two block-mapped layers, the BIOS's LZ77 and run-length streams with the pictures in them, and the palettes
+  and tiles that the game's Thumb code copies into palette and video memory (`loads.py` follows the code to find them).
 - `n64/`: Nintendo 64 recognisers; its `__init__.py` lists them. Its B1 audio reader can follow relocated
   control pointers in wrapped banks and validate the adjacent ADPCM sample table.
 
