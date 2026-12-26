@@ -55,7 +55,8 @@ Errors a user can act on are `decompassets.formats.AssetError`, with a sentence 
   (every animation frame), level packs (layers, palettes, objects), height maps and recorded demos, and the GAX sound
   engine's sample banks, instruments and song data. Also tables of sprite frames with their pieces and palette banks,
   stages of two block-mapped layers, the BIOS's LZ77 and run-length streams with the pictures in them, and the palettes
-  and tiles that the game's Thumb code copies into palette and video memory (`loads.py` follows the code to find them).
+  and tiles that the game's Thumb code copies into palette and video memory (`loads.py` follows the code to find them),
+  Pucrunch streams, likely screen maps kept as they are, and the built-in cheat lists of cheat cartridges.
 - `n64/`: Nintendo 64 recognisers; its `__init__.py` lists them. Its B1 audio reader can follow relocated
   control pointers in wrapped banks and validate the adjacent ADPCM sample table.
 

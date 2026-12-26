@@ -10,6 +10,9 @@
 - sprite_frames.py: sprites kept as a table of pointers to their frames' tiles and to how the pieces go together.
 - tile_stages.py: stages of two scrolling layers drawn from blocks of 2 by 2 tiles.
 - bios.py: the LZ77 and run-length streams the console's BIOS unpacks.
+- pucrunch.py: Pucrunch streams, which end exactly where their header says.
+- screen_maps.py: maps of tiles kept as they are, where nothing else is found.
+- cheat_lists.py: the built-in cheat list of a cheat cartridge.
 - pictures.py: bitmaps and tiles whose shape only their pixels tell, from those streams and from the code's copies.
 - gax.py: the sample banks, instruments and song data of the GAX sound engine.
 
@@ -18,7 +21,22 @@ lists objects, names or button presses, or plays a sample.
 """
 from __future__ import annotations
 
-from . import bios, dpak, gax, levels, loads, lzw, pictures, sprite_frames, sprites, stage_tables, tile_stages
+from . import (
+    bios,
+    cheat_lists,
+    dpak,
+    gax,
+    levels,
+    loads,
+    lzw,
+    pictures,
+    pucrunch,
+    screen_maps,
+    sprite_frames,
+    sprites,
+    stage_tables,
+    tile_stages,
+)
 
 
 def regions(image, *, check=lambda: None, **kwargs):
@@ -28,9 +46,12 @@ def regions(image, *, check=lambda: None, **kwargs):
     listed = {r['offset'] for r in archives}
     # The files themselves come last: whatever is known about their bytes says more than which file they are in.
     files = [r for r in archives if r['kind'] == 'archive file']
-    return ([r for r in archives if r['kind'] != 'archive file']
-            + [lzw.region(start, stream) for start, stream in streams.items() if start not in listed]
-            + gax.regions(image, check=check) + _drawn(image, check) + files)
+    found = ([r for r in archives if r['kind'] != 'archive file']
+             + [lzw.region(start, stream) for start, stream in streams.items() if start not in listed]
+             + gax.regions(image, check=check) + cheat_lists.regions(image, check=check) + _drawn(image, check))
+    # Maps are only likely, so they are looked for where nothing else was found.
+    maps = screen_maps.regions(image, [(r['offset'], r['offset']+r['size']) for r in found+files], check=check)
+    return found+maps+files
 
 
 def _drawn(image, check):
@@ -39,6 +60,7 @@ def _drawn(image, check):
     structured = sprite_frames.regions(image, copies, check=check) + tile_stages.regions(image, check=check)
     named = {r['offset'] for r in structured}
     return (structured + bios.regions(image, bios.find(image, check=check), copies, skip=named, check=check)
+            + pucrunch.regions(image, pucrunch.find(image, check=check), copies)
             + [r for r in pictures.regions(image, copies, check=check) if r['offset'] not in named])
 
 
@@ -59,6 +81,10 @@ def preview(image, asset, selection):
         return tile_stages.preview(image, asset, selection)
     if layout == bios.IMAGE:
         return bios.preview(image, asset, selection)
+    if layout == pucrunch.IMAGE:
+        return pucrunch.preview(image, asset, selection)
+    if layout == cheat_lists.LAYOUT:
+        return cheat_lists.preview(image, asset, selection)
     if layout in (pictures.TILES, pictures.PALETTE):
         return pictures.preview(image, asset, selection)
     if layout == gax.SAMPLE:
