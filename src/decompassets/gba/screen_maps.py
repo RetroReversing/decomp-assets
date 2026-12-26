@@ -18,6 +18,8 @@ SHORTEST, TOGETHER = 32, 384  # bytes of one map, and of the maps side by side t
 LIKELY = 0.6  # the part of the changes that are to the next tile, at least
 BREAKS = 4  # changes to a tile further back, at least: a table that only rises has none
 MIRRORED = 0x400
+ABOVE = 512  # bytes before a map that may belong to it, at most
+NEW = 8  # tiles that must appear in order there, at least
 ATTRIBUTES = 8  # kinds of flip and palette in one map, at most
 
 
@@ -44,6 +46,29 @@ def _steps(data):
 
 def _follows(steps):
     return steps is not None and steps[0] >= 4 and steps[0] >= LIKELY*(steps[0]+steps[1])
+
+
+def begins(image, start, floor):
+    """Where a map that is known to go on at `start` begins, at `floor` at the earliest.
+
+    Tiles are numbered as they first appear, so from a map's beginning no entry is more than one past the highest
+    before it. The place from which the most entries are exactly that one is where the map begins.
+    """
+    floor = max(floor, start-ABOVE)
+    floor += (start-floor) % 2
+    entries = struct.unpack(f'<{(start-floor)//2}H', image[floor:start])
+    best, most = start, NEW-1
+    for first in range(len(entries)-1, -1, -1):
+        highest, new = entries[first], 0
+        for entry in entries[first+1:]:
+            if entry > highest+1:
+                break
+            if entry == highest+1:
+                highest, new = entry, new+1
+        else:
+            if new > most:  # of several such places the last: blank bytes before a map are not its own
+                best, most = floor+2*first, new
+    return best
 
 
 def like(data):

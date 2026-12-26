@@ -13,6 +13,8 @@
 - pucrunch.py: Pucrunch streams, which end exactly where their header says.
 - screen_maps.py: maps of tiles kept as they are, where nothing else is found.
 - cheat_lists.py: the built-in cheat list of a cheat cartridge.
+- startup.py: the starting values of the variables, which the start-up code copies to RAM.
+- uses.py: maps, colours and tables that only the code that reads them tells about.
 - pictures.py: bitmaps and tiles whose shape only their pixels tell, from those streams and from the code's copies.
 - gax.py: the sample banks, instruments and song data of the GAX sound engine.
 
@@ -21,6 +23,7 @@ lists objects, names or button presses, or plays a sample.
 """
 from __future__ import annotations
 
+from .. import crc_tables
 from . import (
     bios,
     cheat_lists,
@@ -35,7 +38,9 @@ from . import (
     sprite_frames,
     sprites,
     stage_tables,
+    startup,
     tile_stages,
+    uses,
 )
 
 
@@ -49,9 +54,16 @@ def regions(image, *, check=lambda: None, **kwargs):
     found = ([r for r in archives if r['kind'] != 'archive file']
              + [lzw.region(start, stream) for start, stream in streams.items() if start not in listed]
              + gax.regions(image, check=check) + cheat_lists.regions(image, check=check) + _drawn(image, check))
-    # Maps are only likely, so they are looked for where nothing else was found.
-    maps = screen_maps.regions(image, [(r['offset'], r['offset']+r['size']) for r in found+files], check=check)
-    return found+maps+files
+    memory = startup.Memory(image)
+    found += cheat_lists.seed_tables(image, uses.pointed(image, memory))
+    # What the code does with the bytes nothing else explains, then what they only look like.
+    found += uses.regions(image, _spans(found+files+crc_tables.regions(image)+startup.regions(memory)), memory, check=check)
+    maps = screen_maps.regions(image, _spans(found+files), check=check)
+    return found+maps+startup.regions(memory)+files
+
+
+def _spans(regions):
+    return [(r['offset'], r['offset']+r['size']) for r in regions]
 
 
 def _drawn(image, check):
