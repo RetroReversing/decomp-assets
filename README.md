@@ -57,7 +57,8 @@ Errors a user can act on are `decompassets.formats.AssetError`, with a sentence 
   stages of two block-mapped layers, the BIOS's LZ77 and run-length streams with the pictures in them, and the palettes
   and tiles that the game's Thumb code copies into palette and video memory (`loads.py` follows the code to find them),
   Pucrunch streams, likely screen maps kept as they are, and the built-in cheat lists and code keys of cheat
-  cartridges. For bytes nothing else describes, `uses.py` follows what the code reads there into video, palette or
+  cartridges. Also a sound bank of self-relative sections (instruments, sound effects, songs and 8-bit samples).
+  For bytes nothing else describes, `uses.py` follows what the code reads there into video, palette or
   sprite memory; `startup.py` finds the variables that the start-up code gives a value.
 - `crc_tables.py`: the lookup tables of the usual CRCs, computed and compared whole, for any console.
 - `n64/`: Nintendo 64 recognisers; its `__init__.py` lists them. Its B1 audio reader can follow relocated

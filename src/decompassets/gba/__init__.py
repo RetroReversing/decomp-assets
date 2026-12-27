@@ -17,6 +17,7 @@
 - uses.py: maps, colours and tables that only the code that reads them tells about.
 - pictures.py: bitmaps and tiles whose shape only their pixels tell, from those streams and from the code's copies.
 - gax.py: the sample banks, instruments and song data of the GAX sound engine.
+- sound_bank.py: a sound bank of self-relative sections: instruments, sound effects, songs and samples.
 
 canvas.py draws the tiles for them. `regions` finds them all; `preview` draws a picture, a sprite, a layer or a palette,
 lists objects, names or button presses, or plays a sample.
@@ -35,6 +36,7 @@ from . import (
     pictures,
     pucrunch,
     screen_maps,
+    sound_bank,
     sprite_frames,
     sprites,
     stage_tables,
@@ -53,7 +55,8 @@ def regions(image, *, check=lambda: None, **kwargs):
     files = [r for r in archives if r['kind'] == 'archive file']
     found = ([r for r in archives if r['kind'] != 'archive file']
              + [lzw.region(start, stream) for start, stream in streams.items() if start not in listed]
-             + gax.regions(image, check=check) + cheat_lists.regions(image, check=check) + _drawn(image, check))
+             + gax.regions(image, check=check) + sound_bank.regions(image, check=check)
+             + cheat_lists.regions(image, check=check) + _drawn(image, check))
     memory = startup.Memory(image)
     found += cheat_lists.seed_tables(image, uses.pointed(image, memory))
     # What the code does with the bytes nothing else explains, then what they only look like.
@@ -101,4 +104,6 @@ def preview(image, asset, selection):
         return pictures.preview(image, asset, selection)
     if layout == gax.SAMPLE:
         return gax.preview(image, asset, selection)
+    if layout == sound_bank.SAMPLE:
+        return sound_bank.preview(image, asset, selection)
     return None
