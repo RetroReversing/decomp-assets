@@ -12,6 +12,8 @@
 - bios.py: the LZ77 and run-length streams the console's BIOS unpacks.
 - pucrunch.py: Pucrunch streams, which end exactly where their header says.
 - screen_maps.py: maps of tiles kept as they are, where nothing else is found.
+- level_maps.py: scrolling layers kept each as one block of tiles and map, and the palettes drawn before them.
+- sprite_files.py: animated sprites kept each as one block of animation tables and frames.
 - cheat_lists.py: the built-in cheat list of a cheat cartridge.
 - startup.py: the starting values of the variables, which the start-up code copies to RAM.
 - uses.py: maps, colours and tables that only the code that reads them tells about.
@@ -30,6 +32,7 @@ from . import (
     cheat_lists,
     dpak,
     gax,
+    level_maps,
     levels,
     loads,
     lzw,
@@ -37,6 +40,7 @@ from . import (
     pucrunch,
     screen_maps,
     sound_bank,
+    sprite_files,
     sprite_frames,
     sprites,
     stage_tables,
@@ -72,7 +76,12 @@ def _spans(regions):
 def _drawn(image, check):
     """Sprites, stages and pictures, those with a structure of their own before those only their pixels tell."""
     copies = loads.find(image, check=check)
-    structured = sprite_frames.regions(image, copies, check=check) + tile_stages.regions(image, check=check)
+    layers = level_maps.find(image, check=check)
+    # (only a cartridge with such layers or sprites is searched for their palettes, which takes a second)
+    palettes = level_maps.palettes(image) if layers or sprite_files.present(image) else []
+    structured = (sprite_frames.regions(image, copies, check=check) + tile_stages.regions(image, check=check)
+                  + level_maps.regions(image, layers, colours=palettes, check=check)
+                  + sprite_files.regions(image, palettes=palettes, check=check))
     named = {r['offset'] for r in structured}
     return (structured + bios.regions(image, bios.find(image, check=check), copies, skip=named, check=check)
             + pucrunch.regions(image, pucrunch.find(image, check=check), copies)
@@ -90,6 +99,10 @@ def preview(image, asset, selection):
         return levels.preview(image, asset, selection)
     if layout in (stage_tables.HEIGHTS, stage_tables.DEMO):
         return stage_tables.preview(image, asset, selection)
+    if layout in (level_maps.MAP, level_maps.PALETTE):
+        return level_maps.preview(image, asset, selection)
+    if layout == sprite_files.SPRITE:
+        return sprite_files.preview(image, asset, selection)
     if layout == sprite_frames.LAYOUT:
         return sprite_frames.preview(image, asset, selection)
     if layout in (tile_stages.LAYER, tile_stages.PALETTE):
