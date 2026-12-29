@@ -61,6 +61,9 @@ Errors a user can act on are `decompassets.formats.AssetError`, with a sentence 
   tiles and map, and animated sprites kept as one block of animation tables and frames.
   For bytes nothing else describes, `uses.py` follows what the code reads there into video, palette or
   sprite memory; `startup.py` finds the variables that the start-up code gives a value.
+  Also sound sample tables (address and length, or address and frame count), and 16-bit bitmaps that a pointer
+  table lists one picture apart.
+- `doom_wad.py`: the `PWAD`/`IWAD` files of Doom-family engines stored in an image, lump by lump.
 - `crc_tables.py`: the lookup tables of the usual CRCs, computed and compared whole, for any console.
 - `n64/`: Nintendo 64 recognisers; its `__init__.py` lists them. Its B1 audio reader can follow relocated
   control pointers in wrapped banks and validate the adjacent ADPCM sample table.

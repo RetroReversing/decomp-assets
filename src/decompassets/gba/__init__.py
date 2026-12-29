@@ -14,6 +14,9 @@
 - screen_maps.py: maps of tiles kept as they are, where nothing else is found.
 - level_maps.py: scrolling layers kept each as one block of tiles and map, and the palettes drawn before them.
 - sprite_files.py: animated sprites kept each as one block of animation tables and frames.
+- picture_tables.py: 16-bit bitmaps a pointer table lists one picture apart.
+- sample_tables.py: sound samples a game's own table lists with their lengths.
+- ../doom_wad.py: the WAD files of a Doom-family engine, one a level.
 - cheat_lists.py: the built-in cheat list of a cheat cartridge.
 - startup.py: the starting values of the variables, which the start-up code copies to RAM.
 - uses.py: maps, colours and tables that only the code that reads them tells about.
@@ -26,7 +29,7 @@ lists objects, names or button presses, or plays a sample.
 """
 from __future__ import annotations
 
-from .. import crc_tables
+from .. import crc_tables, doom_wad
 from . import (
     bios,
     cheat_lists,
@@ -36,8 +39,10 @@ from . import (
     levels,
     loads,
     lzw,
+    picture_tables,
     pictures,
     pucrunch,
+    sample_tables,
     screen_maps,
     sound_bank,
     sprite_files,
@@ -60,7 +65,9 @@ def regions(image, *, check=lambda: None, **kwargs):
     found = ([r for r in archives if r['kind'] != 'archive file']
              + [lzw.region(start, stream) for start, stream in streams.items() if start not in listed]
              + gax.regions(image, check=check) + sound_bank.regions(image, check=check)
-             + cheat_lists.regions(image, check=check) + _drawn(image, check))
+             + cheat_lists.regions(image, check=check) + doom_wad.regions(image, check=check)
+             + sample_tables.regions(image, check=check) + picture_tables.regions(image, check=check)
+             + _drawn(image, check))
     memory = startup.Memory(image)
     found += cheat_lists.seed_tables(image, uses.pointed(image, memory))
     # What the code does with the bytes nothing else explains, then what they only look like.
@@ -117,6 +124,10 @@ def preview(image, asset, selection):
         return pictures.preview(image, asset, selection)
     if layout == gax.SAMPLE:
         return gax.preview(image, asset, selection)
+    if layout == sample_tables.SAMPLE:
+        return sample_tables.preview(image, asset, selection)
+    if layout == picture_tables.BITMAP:
+        return picture_tables.preview(image, asset, selection)
     if layout == sound_bank.SAMPLE:
         return sound_bank.preview(image, asset, selection)
     return None
