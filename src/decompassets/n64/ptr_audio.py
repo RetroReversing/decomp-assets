@@ -311,6 +311,19 @@ def _effect_banks(image, results, check):
                           'previous one\'s stop or loop end. The effects are not rendered.')
 
 
+def _loaded_size(image, offset, size):
+    """The bank's size with its alignment, when the program names that end and the packer left stale bytes there."""
+    end = offset+size
+    aligned = (end+15) & ~15
+    if not any(image[end:aligned]):
+        return size
+    pair, at = struct.pack('>2I', offset, aligned), -1
+    while (at := image.find(pair, at+1)) >= 0:
+        if not at % 4:
+            return aligned-offset
+    return size
+
+
 def regions(image, *, check=lambda:None, progress=lambda _:None):
     """Keep ambiguous wave-table placement unresolved instead of choosing the nearest."""
     tables=[m.start() for m in itertools.islice(re.finditer(re.escape(WAVES),image),MAX_BANKS)]
@@ -367,7 +380,8 @@ def regions(image, *, check=lambda:None, progress=lambda _:None):
         if 'compressed_control' in info:
             common.update(compressed_control=info['compressed_control'])
             common.update((key, info[key]) for key in ('control_codec', 'control_byte_order') if key in info)
-        results.append(dict(offset=info['offset'],size=info['size'],kind='audio',label='libmus '+info['name'] if info['name'] else 'libmus sample bank',confidence='validated',samples=samples,sample_count=len(info['samples']),preview_settings=dict(format='auto',source='rom',offset=info['offset']),**common))
+        size=info['size'] if info.get('compressed_control') else _loaded_size(image,info['offset'],info['size'])
+        results.append(dict(offset=info['offset'],size=size,kind='audio',label='libmus '+info['name'] if info['name'] else 'libmus sample bank',confidence='validated',samples=samples,sample_count=len(info['samples']),preview_settings=dict(format='auto',source='rom',offset=info['offset']),**common))
         if resolved:
             seen=set()
             for sample in samples:

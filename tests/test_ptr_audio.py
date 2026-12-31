@@ -49,6 +49,22 @@ def test_control_followed_by_aligned_wave_table_is_local_pair(monkeypatch):
     assert bank['table_offset'] == 320
 
 
+def test_stale_alignment_belongs_to_a_bank_whose_end_the_program_names():
+    image = bytearray(fixture())
+    end = 64+ptr_audio.bank(image, 64)['size']
+    assert end == 308
+    image[end:320] = b'\x5a'*12
+    assert ptr_audio.regions(image)[0]['size'] == end-64  # nothing says the bytes are the bank's
+    struct.pack_into('>2I', image, 2, 64, 320)
+    assert ptr_audio.regions(image)[0]['size'] == end-64  # not a word-aligned pair
+    image[:12] = struct.pack('>3I', 0, 64, 320)
+    bank = ptr_audio.regions(image)[0]
+    assert bank['size'] == 256
+    assert any(wav(ptr_audio.preview(image, bank, {'sample': 0}))[2])
+    image[end:320] = bytes(12)
+    assert ptr_audio.regions(image)[0]['size'] == end-64  # zeros are padding already
+
+
 def test_inline_lzo_controls_pair_only_with_aligned_waves():
     from .test_lzo_resource_audio import _literal
 

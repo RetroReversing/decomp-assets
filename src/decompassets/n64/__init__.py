@@ -421,7 +421,10 @@ def regions(image, *, context=None, **kwargs):
     known.extend(deflate_catalog.regions(image,**kwargs))
     known.extend(deflate_catalog_models.regions(image,**kwargs))
     known.extend(deflate_level_models.regions(image,**kwargs))
-    known.extend(raw_deflate_lists.regions(image,**kwargs))
+    from . import loaded_frames
+    frames = loaded_frames.regions(image,context=context,**kwargs)
+    known.extend(frames)
+    known.extend(raw_deflate_lists.regions(image,loaded=[row['offset']+row['size'] for row in frames],**kwargs))
     known.extend(sized_deflate.regions(image,**kwargs))
     known.extend(flagged_file_tables.regions(image,**kwargs))
     known.extend(rzip_catalog.regions(image,**kwargs))
@@ -1047,7 +1050,11 @@ def preview(data, asset, selection):
     if asset.get('layout') == deflate_catalog_models.MODEL:return deflate_catalog_models.preview(data,asset,selection)
     if asset.get('layout') == deflate_level_models.LAYOUT:return deflate_level_models.preview(data,asset,selection)
     if asset.get('layout') == sized_deflate.LAYOUT:return sized_deflate.preview(data,asset,selection)
-    if asset.get('layout') in (raw_deflate_lists.TEXTURE, raw_deflate_lists.MODEL, raw_deflate_lists.BLOCK):
+    from . import loaded_frames
+    if asset.get('layout') == loaded_frames.LAYOUT:
+        return loaded_frames.preview(data,asset,selection)
+    if asset.get('layout') in (raw_deflate_lists.TEXTURE, raw_deflate_lists.MODEL, raw_deflate_lists.BLOCK,
+                               raw_deflate_lists.SCREEN):
         return raw_deflate_lists.preview(data,asset,selection)
     if asset.get('layout') == rzip_catalog.TEXTURE:return rzip_catalog.preview(data,asset,selection)
     if asset.get('layout') == rzip_models.MODEL:return rzip_models.preview(data,asset,selection)
